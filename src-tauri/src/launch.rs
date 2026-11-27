@@ -150,7 +150,10 @@ pub fn open_window(app: &AppHandle, intent: Intent) -> tauri::Result<()> {
     cfg.y = None;
     let w = WebviewWindowBuilder::from_config(app, &cfg)?.build()?;
     let tagged = w.clone();
-    let _ = app.run_on_main_thread(move || crate::jumplist::tag_window(&tagged));
+    let _ = app.run_on_main_thread(move || {
+        crate::jumplist::tag_window(&tagged);
+        crate::resize::smooth(&tagged);
+    });
     show_fallback(w);
     Ok(())
 }

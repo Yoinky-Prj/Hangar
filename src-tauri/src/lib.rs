@@ -8,6 +8,7 @@ mod jumplist;
 mod launch;
 mod meta;
 mod naming;
+mod resize;
 mod settings;
 mod system;
 mod updates;
@@ -38,6 +39,7 @@ pub fn run() {
             // it after its first frame. Safety net in case that never happens.
             if let Some(w) = app.get_webview_window("main") {
                 jumplist::tag_window(&w);
+                resize::smooth(&w);
                 launch::show_fallback(w);
             }
             Ok(())
@@ -46,6 +48,11 @@ pub fn run() {
             use tauri::Manager;
             match event {
                 tauri::WindowEvent::Focused(true) => window.state::<launch::Windows>().focused(window.label()),
+                tauri::WindowEvent::ThemeChanged(_) => {
+                    if let Some(w) = window.app_handle().get_webview_window(window.label()) {
+                        resize::match_theme(&w);
+                    }
+                }
                 tauri::WindowEvent::Destroyed => {
                     let st = window.state::<launch::Windows>();
                     let showed = st.showing_in(window.label());
