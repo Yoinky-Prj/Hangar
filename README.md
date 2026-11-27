@@ -47,3 +47,7 @@ bun install
 bun run tauri dev     # run it
 bun run tauri build   # build the installer
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
