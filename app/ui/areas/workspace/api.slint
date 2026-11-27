@@ -1,0 +1,274 @@
+// Interface of the "workspace" area: WorkspaceScreen.tsx and what it renders (Sidebar,
+// ProjectList, DetailPanel / SubmoduleDetail / Summary, BranchesSection, OpenButtons).
+// Rust side: src/areas/workspace/. Shared data (App.ws, App.projects, App.account, App.env)
+// comes from the App global.
+//
+// Slint can't filter, search or join arrays, so everything React derives from `projects`,
+// `statuses`, `subs` and `expanded` arrives here precomputed by Rust (rows, counts, the right
+// panel's view), and the text that needs util.ts (relTime, shortPath, fmtDate) too.
+import { MenuEntry } from "../../kit/kit.slint";
+import { Section, ProjectEntry, GitStatus, StatusState, SubmoduleInfo, Category, BranchList, LocalBranch, RemoteBranch } from "../../api/types.slint";
+
+// Sidebar.tsx View: { kind: "all" } | { kind: "section", section } | { kind: "category", id }
+// | { kind: "unmanaged" }
+export enum ViewKind { all, section, category, unmanaged }
+export struct ViewRef {
+    kind: ViewKind,
+    section: Section,
+    category: string,
+}
+
+// ProjectList.tsx Sort
+export enum Sort { name, activity }
+
+// util.ts SubIssues (total 0 = null: no submodules, or not read yet)
+export struct SubIssues {
+    total: int,
+    changed: int,
+    unpushed: int,
+    moved: int,
+    missing: int,
+}
+
+// One visible list row (ProjectList.tsx ListRow) with everything the row draws, computed in
+// Rust: the React list reads statuses[path], subs[path], expanded and categories by key.
+export enum RowKind { project, sub }
+export struct ListRow {
+    kind: RowKind,
+    // rowKey(): the project's path or the submodule's absPath
+    key: string,
+    // The project (kind project) or the submodule's parent (kind sub)
+    project: ProjectEntry,
+    sub: SubmoduleInfo,
+    // statuses[path]: loading (undefined), ok, failed (null). For a submodule row: its
+    // status (ok) or none (failed).
+    status-state: StatusState,
+    status: GitStatus,
+    // (statuses[path]?.submodules ?? 0) > 0
+    has-subs: bool,
+    expanded: bool,
+    // subIssues(subs[path]) and the "subs" pill it makes ("" = no pill)
+    sub-issues: SubIssues,
+    subs-title: string,
+    subs-warn: bool,
+    // The project's categories that exist: all of them, the first 2 chips, the first 4 dots,
+    // the rest ("+N" pill) and its title.
+    categories: [Category],
+    chips: [Category],
+    dots: [Category],
+    more: int,
+    more-title: string,
+    // relTime(activityOf(p, status)) and its ISO time (the cell's title)
+    activity: string,
+    when: string,
+    // relTime(status.lastCommit.time)
+    commit-ago: string,
+    // Sub rows: where (owner/repo, the URL or "submodule") and headLabel(s, sm.checkedOut)
+    sub-where: string,
+    sub-head: string,
+    // Actions.busyOf(path): "" | "fetch" | "pull" | "history"
+    busy: string,
+}
+
+// Sidebar counts (React counts them from `projects`).
+export struct ViewCounts {
+    projects: int,
+    reference: int,
+    archive: int,
+    all: int,
+    unmanaged: int,
+    // In the order of App.ws.config.categories.
+    categories: [int],
+}
+
+// What the right-hand panel shows.
+export enum DetailKind { summary, project, sub }
+
+// CategoryPicker: one chip per workspace category, `on` when the project has it.
+export struct CatToggle {
+    id: string,
+    name: string,
+    color: color,
+    on: bool,
+}
+
+// SubmoduleList: one button per submodule.
+export struct SubItem {
+    key: string,
+    path: string,
+    // subSummary(sm)
+    summary: string,
+    // initialized with uncommitted or unpushed work (the summary turns warn)
+    dirty: bool,
+}
+
+// What the panel shows that needs util.ts (shortPath, fmtDate) or array work.
+export struct DetailView {
+    // shortPath(path, 36): the project's / submodule's path, or the workspace root (summary)
+    short-path: string,
+    // fmtDate(meta.createdAt), fmtDate(meta.archivedAt)
+    added: string,
+    archived: string,
+    // meta.id.slice(0, 8)
+    id8: string,
+    // SubmoduleDetail: the last folder of sm.path, repoWebUrl(sm.remote)
+    sub-name: string,
+    sub-web-url: string,
+    cats: [CatToggle],
+    // subs[project]: loading / list / failed
+    subs-state: StatusState,
+    subs: [SubItem],
+    // subs?.some(initialized && status.detached)
+    any-detached: bool,
+    // hasSubIssues(subIssues(subs))
+    has-sub-issues: bool,
+}
+
+// Summary's "Needs attention" list.
+export struct AttentionRow {
+    key: string,
+    title: string,
+    // "2 changed · 1 unpushed · submodules"
+    meta: string,
+}
+
+export global WorkspaceApi {
+    // ---- view state (WorkspaceScreen useState) ----
+    in-out property <ViewRef> view: { kind: ViewKind.section, section: Section.projects };
+    in-out property <string> view-label: "Projects";
+    // A category view's colour (its dot in the view bar)
+    in-out property <color> view-color: #2563eb;
+    // viewTitle(view): tooltip of the view title
+    in-out property <string> view-tooltip;
+    in-out property <string> search;
+    // search.trim()
+    in-out property <string> search-q;
+    in-out property <Sort> sort: Sort.name;
+    in-out property <string> selected;
+    in-out property <bool> loading;
+    in-out property <ViewCounts> counts;
+    // `shown`, flattened with expanded submodules
+    in-out property <[ListRow]> rows;
+    // shown.length (projects only) and projects.filter(viewFilter(view)).length
+    in-out property <int> shown-count;
+    in-out property <int> total-in-view;
+    // The Categories column only takes room when something in this view has one.
+    in-out property <bool> any-cats;
+    // bulk: { kind, done, total } | null  ("" = null)
+    in-out property <string> bulk-kind;
+    in-out property <int> bulk-done;
+    in-out property <int> bulk-total;
+
+    // ---- right panel ----
+    in-out property <DetailKind> detail: DetailKind.summary;
+    // The selected project, or the selected submodule (with its parent in `project`).
+    in-out property <ListRow> detail-row;
+    in-out property <DetailView> detail-view;
+    // Summary: projects needing attention, and whether statuses are still coming in
+    in-out property <[AttentionRow]> attention;
+    in-out property <bool> attention-loading;
+    // shortPath(ws.root, 36)
+    in-out property <string> ws-short-path;
+
+    // ---- context menu (ContextMenu at the pointer) ----
+    in-out property <bool> menu-open;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    in-out property <[MenuEntry]> menu-items;
+
+    // toolFound(env, "VS Code" | "Terminal")
+    in-out property <bool> has-vscode;
+    in-out property <bool> has-terminal;
+
+    // Bumped by the window on Ctrl+F; the screen focuses its search box.
+    in-out property <int> focus-search-requests;
+
+    // ---- GitHub avatar (Sidebar's <img src={account.avatarUrl}>) ----
+    // A 20 px circle, scaled down in Rust for the window's scale factor.
+    in-out property <image> avatar;
+    in-out property <string> avatar-for;
+    callback load-avatar(string);
+
+    // ---- callbacks (WorkspaceScreen handlers) ----
+    callback refresh();
+    // App.projects or App.ws.config changed: another area added a project (Add project's
+    // onAdded) or edited the categories (Settings' onConfig).
+    callback projects-changed();
+    callback config-changed();
+    // window "focus": refresh when the last one is older than 10 s
+    callback window-focused();
+    callback set-view(ViewRef);
+    callback search-changed(string);
+    callback set-sort(Sort);
+    // onSelect(key) / Actions.select(key)
+    callback select(string);
+    // Summary onSelect(p): switches to the project's section when it isn't in the view
+    callback select-from-summary(string);
+    // onToggle(path, open?): open = "" toggle | "open" | "close"
+    callback toggle(string, string);
+    // onOpen(row): open in VS Code (or Explorer)
+    callback open-row(string);
+    // onKey: "up" | "down" | "left" | "right" | "enter"
+    callback list-key(string);
+    // onContext(e, row): the menu for row `key` at window position (x, y)
+    callback context-menu(string, length, length);
+    callback menu-activated(string);
+    // runAll("fetch" | "pull")
+    callback run-all(string);
+
+    // ---- Actions (DetailPanel.tsx interface Actions) ----
+    // open(kind: "explorer" | "vscode" | "terminal", path)
+    callback open(string, string);
+    callback open-url(string);
+    callback move(string, Section);
+    callback unarchive(string);
+    callback adopt(string);
+    // CategoryPicker onChange: toggle category `id` on project `path`
+    callback toggle-category(string, string);
+    callback copy-path(string);
+    // rename(path, name): "" clears the name (back to owner/repo)
+    callback rename(string, string);
+    // attachSubs(parent path, only folder or "")
+    callback attach-subs(string, string);
+    // fetch / pull / fullHistory(path, owner)
+    callback fetch(string, string);
+    callback pull(string, string);
+    callback full-history(string, string);
+    callback reload(string);
+    callback manage-categories();
+}
+
+// One local branch with its sub line (Branches.tsx branch-sub, with relTime).
+export struct BranchRow {
+    b: LocalBranch,
+    sub: string,
+}
+// One remote-only branch with its sub line.
+export struct RemoteRow {
+    rb: RemoteBranch,
+    sub: string,
+}
+
+// BranchesSection({ path, owner, status, reload }) state.
+export global BranchesApi {
+    in-out property <string> path;
+    in-out property <StatusState> state;
+    in-out property <BranchList> list;
+    in-out property <[BranchRow]> local;
+    // list.remote.filter((r) => !r.local)
+    in-out property <[RemoteRow]> remote-only;
+    // run(key): "switch:x" | "update:x" | "delete:x" | "checkout:x" | "create" | ""
+    in-out property <string> busy;
+    // Bumped after a successful create (React clears the name and closes the form).
+    in-out property <int> created;
+    callback load(string);
+    // switch(path, local branch, owner, submodule note)
+    callback switch-to(string, string, string, bool);
+    // checkout_remote(path, "origin/x", owner, submodule note)
+    callback checkout-remote(string, string, string, bool);
+    // create(path, name, switch, owner)
+    callback create(string, string, bool, string);
+    // update / delete (path, branch, owner)
+    callback update(string, string, string);
+    callback delete(string, string, string);
+}

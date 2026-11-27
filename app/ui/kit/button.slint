@@ -1,0 +1,357 @@
+// .btn and its variants (primitives.css), .btn-group, .link-back and .link-toggle.
+import { Theme, Ease } from "../theme.slint";
+import { Preview, FocusState, TipTrigger, Specular, FocusOutline } from "base.slint";
+import { Icon, Spinner } from "icon.slint";
+import { Icons } from "icons.slint";
+
+export enum ButtonKind { default, primary, ghost, danger }
+// .btn (normal), .btn.small, .btn.lg
+export enum ButtonSize { normal, small, large }
+
+// <button className="btn ...">. Width follows the content (or the parent layout's
+// stretch, for .btn.block); `icon-only` makes the square .btn.icon.
+//
+//   Button { text: "Add project"; icon: Icons.plus; kind: ButtonKind.primary; clicked => { ... } }
+//   Button { icon: Icons.x; icon-only: true; kind: ButtonKind.ghost; size: ButtonSize.small; tooltip: "Close"; }
+export component Button {
+    in property <string> text;
+    in property <image> icon;
+    // The icon becomes a spinning LoaderCircle (a running action).
+    in property <bool> busy;
+    in property <bool> icon-only;
+    in property <ButtonKind> kind: ButtonKind.default;
+    in property <ButtonSize> size: ButtonSize.normal;
+    in property <bool> enabled: true;
+    // title=: a themed tooltip after 380 ms (shown on disabled buttons too).
+    in property <string> tooltip;
+    // aria-label (defaults to the text, else the tooltip).
+    in property <string> label;
+    // Inside a ButtonGroup: no border, radius or shadow, 30 px high. `divider` draws the
+    // 1 px line on the left (every button but the first).
+    in property <bool> grouped;
+    in property <bool> divider;
+    in property <length> icon-size: root.size == ButtonSize.small ? 13px : 14px;
+    // Gallery only.
+    in property <Preview> preview: Preview.none;
+    out property <bool> hovered: (ta.has-hover || root.preview == Preview.hover || root.preview == Preview.active) && root.enabled;
+    out property <bool> pressed: (ta.pressed || root.preview == Preview.active) && root.enabled;
+    out property <bool> has-focus: fs.has-focus;
+    callback clicked();
+    // `button.focus()` focuses it (Enter / Space click it).
+    forward-focus: fs;
+
+    property <bool> primary: root.kind == ButtonKind.primary;
+    property <bool> ghost: root.kind == ButtonKind.ghost;
+    property <bool> danger: root.kind == ButtonKind.danger;
+    property <bool> small: root.size == ButtonSize.small;
+    property <bool> large: root.size == ButtonSize.large;
+    property <length> h: root.grouped ? 30px : root.icon-only && root.small ? 26px : root.small ? 27px : root.large ? 40px : 32px;
+    property <length> pad: root.small ? 9px : root.large ? 16px : 12px;
+    property <length> radius: root.grouped ? 0 : root.small ? Theme.r-sm : root.large ? 10px : Theme.r-md;
+    property <bool> flat: root.ghost || root.danger || root.grouped || !root.enabled;
+    property <bool> focus-visible: (fs.has-focus && FocusState.keyboard) || root.preview == Preview.focus;
+
+    property <color> bg: root.primary ? (root.pressed ? Theme.accent-solid-active : root.hovered ? Theme.accent-solid-hover : Theme.accent-solid)
+        : root.danger ? (root.hovered ? Theme.danger-solid : Theme.danger-soft)
+        : root.pressed ? Theme.bg-active
+        : root.hovered ? Theme.bg-hover
+        : (root.ghost || root.grouped) ? transparent : Theme.bg-elevated;
+    property <color> border: root.grouped || root.ghost ? transparent
+        : root.primary ? (root.hovered ? Theme.accent-solid-hover : Theme.accent-solid-border)
+        : root.danger ? (root.hovered ? Theme.danger-solid : Theme.danger-border)
+        : root.hovered ? Theme.btn-hover-border : Theme.border-strong;
+    property <color> ink: root.primary ? Theme.accent-text
+        : root.danger ? (root.hovered ? #ffffff : Theme.danger)
+        : root.ghost && !root.hovered ? Theme.text-secondary : Theme.text;
+    // transform: scale(0.98) on :active (not in a group). The software renderer can't scale,
+    // so the face shrinks around its centre instead; the label stays put.
+    property <float> scale: root.pressed && !root.grouped ? 0.98 : 1;
+    animate scale { duration: Theme.d80; easing: Ease.out; }
+
+    min-width: root.icon-only ? (root.icon-only && root.small ? 26px : 32px) : content.min-width;
+    preferred-width: root.icon-only ? (root.small ? 26px : 32px) : content.preferred-width;
+    height: root.h;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label != "" ? root.label : root.text != "" ? root.text : root.tooltip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.clicked();
+    }
+
+    // :disabled { opacity: .45 }. On a wrapper, not the root: an opacity binding on a
+    // component's root makes Slint inline the component at every use (much larger code).
+    Rectangle {
+        opacity: root.enabled ? 1 : 0.45;
+        face := Rectangle {
+            x: root.width * (1 - root.scale) / 2;
+            y: root.height * (1 - root.scale) / 2;
+            width: root.width * root.scale;
+            height: root.height * root.scale;
+            border-radius: root.radius;
+            border-width: root.grouped || root.ghost ? 0 : 1px;
+            border-color: root.border;
+            background: root.bg;
+            animate background, border-color { duration: Theme.dur-fast; easing: Ease.out; }
+            // box-shadow: var(--shadow-xs) (default) / 0 1px 3px, hover 0 3px 10px glow (primary)
+            drop-shadow-offset-y: root.flat ? 0 : root.primary && root.hovered ? 3px : 1px;
+            drop-shadow-blur: root.flat ? 0 : root.primary ? (root.hovered ? 10px : 3px) : Theme.shadow-xs.a.blur;
+            drop-shadow-color: root.flat ? transparent : root.primary ? (root.hovered ? Theme.accent-solid-glow-hover : Theme.accent-solid-glow) : Theme.shadow-xs.a.color;
+            // inset 0 1px 0 var(--specular) / rgba(255, 255, 255, .22 / .25) on primary
+            if !root.flat: Specular {
+                width: parent.width;
+                height: parent.height;
+                radius: root.radius;
+                color: root.primary ? (root.hovered ? rgba(255, 255, 255, 0.25) : rgba(255, 255, 255, 0.22)) : Theme.specular;
+            }
+            // .btn-group .btn + .btn { border-left: 1px solid var(--border) }
+            if root.divider: Rectangle {
+                x: 0;
+                width: 1px;
+                background: Theme.border;
+            }
+        }
+
+        content := HorizontalLayout {
+            alignment: center;
+            spacing: root.small ? 5px : root.large ? 8px : 6px;
+            // CSS padding sits inside the 1 px border (none in a .btn-group)
+            padding-left: root.icon-only ? 0 : root.pad + (root.grouped ? 0 : 1px);
+            padding-right: root.icon-only ? 0 : root.pad + (root.grouped ? 0 : 1px);
+            if root.busy: VerticalLayout {
+                alignment: center;
+                Spinner {
+                    size: root.icon-size;
+                    tint: root.ink;
+                }
+            }
+            if !root.busy && root.icon.width > 0: VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: root.icon;
+                    size: root.icon-size;
+                    tint: root.ink;
+                    tint-duration: Theme.dur-fast;
+                }
+            }
+            if !root.icon-only && root.text != "": Text {
+                text: root.text;
+                font-size: root.small ? 12px : root.large ? 13.5px : 12.5px;
+                font-weight: root.primary || root.danger || root.large ? 600 : Theme.medium;
+                color: root.ink;
+                vertical-alignment: center;
+                horizontal-alignment: center;
+                overflow: elide;
+                animate color { duration: Theme.dur-fast; easing: Ease.out; }
+            }
+        }
+
+        FocusOutline {
+            width: root.width;
+            height: root.height;
+            shown: root.focus-visible;
+            radius: root.radius;
+        }
+    }
+
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        key-released(e) => {
+            if e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+
+    TipTrigger {
+        text: root.tooltip;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// .btn-group: joined buttons (Fetch all + Pull all). Give its Buttons `grouped: true`, and
+// `divider: true` to all but the first.
+export component ButtonGroup {
+    in property <length> spacing: 0;
+    min-width: row.min-width + 2px;
+    preferred-width: row.preferred-width + 2px;
+    // inline-flex: as wide as its buttons
+    max-width: row.preferred-width + 2px;
+    height: 32px;
+    Rectangle {
+        border-radius: Theme.r-md;
+        background: Theme.bg-elevated;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        drop-shadow-offset-y: Theme.shadow-xs.a.y;
+        drop-shadow-blur: Theme.shadow-xs.a.blur;
+        drop-shadow-color: Theme.shadow-xs.a.color;
+        Specular {
+            width: parent.width;
+            height: parent.height;
+            radius: Theme.r-md;
+        }
+    }
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: Theme.r-md - 1px;
+        clip: true;
+        row := HorizontalLayout {
+            @children
+        }
+    }
+}
+
+// .link-back: "← Back" text button at the top of a sub-view.
+export component LinkBack {
+    in property <string> text: "Back";
+    in property <bool> enabled: true;
+    in property <Preview> preview: Preview.none;
+    callback clicked();
+    property <bool> hovered: (ta.has-hover || root.preview == Preview.hover) && root.enabled;
+    min-width: row.min-width;
+    preferred-width: row.preferred-width;
+    height: 27px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        border-radius: Theme.r-sm;
+        background: root.hovered ? Theme.bg-hover : transparent;
+        animate background { duration: Theme.dur-fast; }
+    }
+    row := HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 8px;
+        spacing: 5px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.arrow-left;
+                size: 14px;
+                tint: root.hovered ? Theme.text : Theme.text-secondary;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 12.5px;
+            font-weight: Theme.medium;
+            color: root.hovered ? Theme.text : Theme.text-secondary;
+            vertical-alignment: center;
+            animate color { duration: Theme.dur-fast; }
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: (fs.has-focus && FocusState.keyboard) || root.preview == Preview.focus;
+        radius: Theme.r-sm;
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// .link-toggle: accent text button ("Show more", "Advanced options").
+export component LinkToggle {
+    in property <string> text;
+    in property <image> icon;
+    in property <Preview> preview: Preview.none;
+    callback clicked();
+    property <bool> hovered: ta.has-hover || root.preview == Preview.hover;
+    min-width: row.min-width;
+    preferred-width: row.preferred-width;
+    height: 26px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        border-radius: Theme.r-sm;
+        background: root.hovered ? Theme.accent-soft : transparent;
+        animate background { duration: Theme.dur-fast; }
+    }
+    row := HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        spacing: 5px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                size: 13px;
+                tint: Theme.accent;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 12px;
+            font-weight: Theme.medium;
+            color: Theme.accent;
+            vertical-alignment: center;
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: (fs.has-focus && FocusState.keyboard) || root.preview == Preview.focus;
+        radius: Theme.r-sm;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

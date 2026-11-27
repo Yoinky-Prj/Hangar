@@ -1,0 +1,825 @@
+// Floating UI from overlays.css and common.tsx: toasts, the modal shell (backdrop, head,
+// tabs, body, footer), the context menu, popovers, the tooltip layer and the combo list.
+//
+// Outside clicks: React closes menus and popovers on a window-level mousedown that still
+// reaches what was clicked. Here Rust (src/shell/overlay.rs) watches presses before Slint
+// handles them and bumps `Overlay.menu-outside` / `Overlay.popover-outside` when the press is
+// outside the published rectangles; the press then goes on to whatever is under it.
+import { Theme, Ease } from "../theme.slint";
+import { Preview, FocusState, TipState, TipTrigger, Shadow, Specular, FocusOutline, Heading } from "base.slint";
+import { Icon, Spinner } from "icon.slint";
+import { Icons } from "icons.slint";
+import { Button, ButtonKind, ButtonSize } from "button.slint";
+import { ScrollArea } from "scroll.slint";
+
+export struct Rect {
+    x: length,
+    y: length,
+    width: length,
+    height: length,
+}
+
+// What the outside-press watcher in Rust needs to know.
+export global Overlay {
+    // The open context menu, in window coordinates.
+    in-out property <bool> menu-open;
+    in-out property <Rect> menu-rect;
+    // The open popover and the control that opened it (a press on either isn't "outside").
+    in-out property <bool> popover-open;
+    in-out property <Rect> popover-rect;
+    in-out property <Rect> popover-anchor;
+    // Bumped by Rust on an outside press (also on window blur and resize for the menu).
+    in-out property <int> menu-outside: 0;
+    in-out property <int> popover-outside: 0;
+    // Window size (set by the shell).
+    in-out property <length> window-width: 1000px;
+    in-out property <length> window-height: 800px;
+}
+
+// Runs `mount` styles: `shown` goes 0 -> 1 right after the element appears, so CSS
+// keyframe-on-mount animations (modal-in, pop-in, toast-in, tip-in) can be bindings on it.
+component Mount {
+    in property <duration> duration;
+    in property <easing> easing: Ease.spring;
+    out property <float> shown: root.mounted ? 1 : 0;
+    property <bool> mounted;
+    animate shown { duration: root.duration; easing: root.easing; }
+    Timer {
+        interval: 1ms;
+        running: !root.mounted;
+        triggered => {
+            root.mounted = true;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- toasts
+
+export enum ToastKind { ok, error, info }
+
+export struct ToastData {
+    id: int,
+    kind: ToastKind,
+    text: string,
+}
+
+// One .toast: elevated card with a coloured 3 px left stripe, icon, text and a dismiss ×.
+export component Toast {
+    in property <ToastKind> kind;
+    in property <string> text;
+    callback dismiss();
+    property <color> stripe: root.kind == ToastKind.ok ? Theme.ok : root.kind == ToastKind.error ? Theme.danger : Theme.accent;
+    mount := Mount {
+        duration: Theme.d170;
+    }
+    min-width: body.min-width;
+    preferred-width: body.preferred-width;
+    min-height: body.min-height;
+    preferred-height: body.preferred-height;
+    opacity: mount.shown;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    // toast-in: translateY(8px) scale(.97) -> none (the scale is left out: no transforms in
+    // the software renderer)
+    property <length> rise: (1 - mount.shown) * 8px;
+    Shadow {
+        y: root.rise;
+        width: root.width;
+        height: root.height;
+        elevation: Theme.shadow-md;
+        radius: 10px;
+    }
+    Rectangle {
+        y: root.rise;
+        width: root.width;
+        height: root.height;
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        background: Theme.bg-elevated;
+        clip: true;
+        Specular {
+            width: parent.width;
+            height: parent.height;
+            radius: 10px;
+        }
+        Rectangle {
+            x: 0;
+            width: 3px;
+            background: root.stripe;
+        }
+    }
+    body := HorizontalLayout {
+        y: root.rise;
+        width: root.width;
+        height: root.height;
+        padding-left: 3px + 14px;
+        padding-right: 1px + 12px;
+        // + the half-leading of line-height 1.45 at 12.5px
+        padding-top: 1px + 11px + 12.5px * Theme.half-leading-145;
+        padding-bottom: 1px + 11px + 12.5px * Theme.half-leading-145;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 2px - 12.5px * Theme.half-leading-145;
+            Icon {
+                source: root.kind == ToastKind.ok ? Icons.circle-check : root.kind == ToastKind.error ? Icons.circle-x : Icons.info;
+                size: 16px;
+                tint: root.stripe;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: 12.5px;
+            color: Theme.text;
+            wrap: word-wrap;
+            line-height-factor: Theme.lh-145;
+            vertical-alignment: top;
+        }
+        VerticalLayout {
+            alignment: start;
+            padding-top: -2px;
+            padding-right: -4px;
+            Rectangle {
+                width: 22px;
+                height: 22px;
+                border-radius: Theme.r-xs;
+                background: x-ta.has-hover ? Theme.bg-hover : transparent;
+                animate background { duration: Theme.dur-fast; }
+                accessible-role: AccessibleRole.button;
+                accessible-label: "Dismiss";
+                Icon {
+                    source: Icons.x;
+                    size: 14px;
+                    tint: x-ta.has-hover ? Theme.text : Theme.text-muted;
+                    tint-duration: Theme.dur-fast;
+                }
+                x-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.dismiss();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// .toasts: bottom-right stack (16 px from the edges, 8 px apart, at most 420 px wide, all as
+// wide as the widest). Place it last-but-one in the window (under the tooltip layer).
+export component ToastStack {
+    in property <[ToastData]> items;
+    callback dismiss(int);
+    property <length> w: min(420px, col.preferred-width);
+    col := VerticalLayout {
+        x: root.width - root.w - 16px;
+        y: root.height - self.preferred-height - 16px;
+        width: root.w;
+        height: self.preferred-height;
+        spacing: 8px;
+        for t in root.items: Toast {
+            kind: t.kind;
+            text: t.text;
+            dismiss => {
+                root.dismiss(t.id);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- modal
+
+// <Modal>: backdrop, centred dialog, head with title and close button. Put the parts inside:
+//   Modal {
+//       title: "Settings"; width: 720px; tall: true; locked: root.busy;
+//       close => { ... }
+//       ModalTabs { ... }                       (optional)
+//       ModalBody { locked: root.busy; ... }    (scrolls)
+//       ModalFooter { ... }                     (optional)
+//   }
+// Escape and a press on the backdrop close it unless `locked`; while locked the × is disabled
+// with "Wait for it to finish, or cancel it". It takes keyboard focus when it opens.
+// Instantiate it with the window's size: `Modal { width: ..; }` sets the dialog width, and the
+// modal itself fills its parent (give it x: 0; y: 0 and the window's width / height via
+// `area-width` / `area-height`).
+export component Modal {
+    in property <string> title;
+    in property <length> dialog-width: 560px;
+    // Fixed height (dialogs whose content changes: tabs, loading lists).
+    in property <bool> tall;
+    in property <bool> locked;
+    // The area it covers (the window).
+    in property <length> area-width: Overlay.window-width;
+    in property <length> area-height: Overlay.window-height;
+    callback close();
+    public function focus-dialog() {
+        fs.focus();
+    }
+    property <bool> short: root.area-height <= 620px;
+    property <length> pad: root.short ? 14px : 24px;
+    property <length> max-h: root.area-height - (root.short ? 28px : 48px);
+    property <length> dlg-w: min(root.dialog-width, root.area-width - 40px);
+    property <length> dlg-h: root.tall ? (root.short ? root.area-height - 28px : min(748px, root.area-height - 36px))
+        : min(root.max-h, col.preferred-height + 2px); // + the 1 px border (the column is inset)
+    backdrop-mount := Mount {
+        duration: Theme.d120;
+        easing: Ease.out;
+    }
+    dialog-mount := Mount {
+        duration: Theme.d160;
+    }
+    width: root.area-width;
+    height: root.area-height;
+
+    init => {
+        fs.focus();
+    }
+
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                if !root.locked {
+                    root.close();
+                }
+                return accept;
+            }
+            reject
+        }
+        // .backdrop (fade-in 120 ms). backdrop-filter: blur(4px) is not reproduced.
+        Rectangle {
+            background: Theme.backdrop;
+            opacity: backdrop-mount.shown;
+            TouchArea {
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down && !root.locked {
+                        root.close();
+                    }
+                }
+            }
+        }
+        // .modal (modal-in 160 ms spring: rises 6 px and fades in)
+        dialog := Rectangle {
+            x: (root.width - root.dlg-w) / 2;
+            y: (root.height - root.dlg-h) / 2 + (1 - dialog-mount.shown) * 6px;
+            width: root.dlg-w;
+            height: root.dlg-h;
+            opacity: dialog-mount.shown;
+            accessible-role: AccessibleRole.groupbox;
+            accessible-label: root.title;
+            Shadow {
+                width: parent.width;
+                height: parent.height;
+                elevation: Theme.shadow-lg;
+                radius: Theme.r-xl;
+            }
+            Rectangle {
+                border-radius: Theme.r-xl;
+                border-width: 1px;
+                border-color: Theme.border-strong;
+                background: Theme.bg-elevated;
+                Specular {
+                    width: parent.width;
+                    height: parent.height;
+                    radius: Theme.r-xl;
+                }
+            }
+            // Presses on empty parts of the dialog stay in it.
+            TouchArea { }
+            Rectangle {
+                x: 1px;
+                y: 1px;
+                width: parent.width - 2px;
+                height: parent.height - 2px;
+                border-radius: Theme.r-xl - 1px;
+                clip: true;
+                col := VerticalLayout {
+                    // .modal-head: padding 15 16 13 20, border-bottom
+                    head := Rectangle {
+                        height: 15px + 13px + max(26px, title-text.preferred-height) + 1px;
+                        HorizontalLayout {
+                            padding-left: 20px;
+                            padding-right: 16px;
+                            padding-top: 15px;
+                            padding-bottom: 13px + 1px;
+                            spacing: 10px;
+                            title-text := Heading {
+                                text: root.title;
+                                horizontal-stretch: 1;
+                                overflow: elide;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    icon: Icons.x;
+                                    icon-size: 16px;
+                                    icon-only: true;
+                                    kind: ButtonKind.ghost;
+                                    size: ButtonSize.small;
+                                    enabled: !root.locked;
+                                    label: "Close";
+                                    tooltip: root.locked ? "Wait for it to finish, or cancel it" : "";
+                                    clicked => {
+                                        root.close();
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle {
+                            y: parent.height - 1px;
+                            height: 1px;
+                            background: Theme.border;
+                        }
+                    }
+                    @children
+                }
+            }
+        }
+    }
+}
+
+export struct TabItem {
+    id: string,
+    label: string,
+    icon: image,
+}
+
+// .tabs under the modal head. `disabled` (a job is running) leaves only the current tab.
+export component ModalTabs {
+    in property <[TabItem]> tabs;
+    in-out property <string> value;
+    in property <bool> disabled;
+    // .modal-lock: inert and faded while the dialog is locked.
+    in property <bool> locked;
+    callback changed-to(string);
+    height: 8px + 34px + 1px;
+    opacity: root.locked ? 0.45 : 1;
+    animate opacity { duration: Theme.dur-fast; }
+    Rectangle {
+        background: Theme.tabs-bg;
+    }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 8px;
+        padding-bottom: 1px;
+        spacing: 4px;
+        alignment: start;
+        for t in root.tabs: tab := Rectangle {
+            property <bool> on: t.id == root.value;
+            property <bool> off: root.disabled && !self.on;
+            property <bool> hovered: tab-ta.has-hover && !self.on && !self.off && !root.locked;
+            min-width: tab-row.preferred-width;
+            height: 34px;
+            border-top-left-radius: Theme.r-sm;
+            border-top-right-radius: Theme.r-sm;
+            background: self.hovered ? Theme.bg-hover : transparent;
+            opacity: self.off ? 0.4 : 1;
+            animate background { duration: Theme.dur-fast; }
+            accessible-role: AccessibleRole.tab;
+            accessible-label: t.label;
+            accessible-checked: self.on;
+            tab-row := HorizontalLayout {
+                padding-left: 11px;
+                padding-right: 11px;
+                spacing: 6px;
+                if t.icon.width > 0: VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        source: t.icon;
+                        size: 14px;
+                        tint: tab.on ? Theme.accent : tab.hovered ? Theme.text : Theme.text-secondary;
+                        opacity: tab.on ? 1 : 0.78;
+                    }
+                }
+                Text {
+                    text: t.label;
+                    font-size: 12.5px;
+                    font-weight: tab.on ? 600 : Theme.medium;
+                    color: tab.on || tab.hovered ? Theme.text : Theme.text-secondary;
+                    vertical-alignment: center;
+                    animate color { duration: Theme.dur-fast; }
+                }
+            }
+            // .tabs button.on::after: 2 px accent underline, 6 px in from each side
+            if tab.on: Rectangle {
+                x: 6px;
+                y: parent.height - 2px;
+                width: parent.width - 12px;
+                height: 2px;
+                border-top-left-radius: 2px;
+                border-top-right-radius: 2px;
+                background: Theme.accent;
+            }
+            tab-ta := TouchArea {
+                enabled: !root.locked;
+                mouse-cursor: tab.off ? MouseCursor.not-allowed : MouseCursor.pointer;
+                clicked => {
+                    if !tab.off && !tab.on {
+                        root.value = t.id;
+                        root.changed-to(t.id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// .modal-body: scrolls, 16 / 12 / 18 / 20 padding with a stable 8 px scrollbar gutter. With
+// `flush` there's no padding or scrolling (split layouts fill it and scroll themselves).
+// Children are laid out in a VerticalLayout with `spacing`.
+export component ModalBody {
+    in property <bool> flush;
+    in property <bool> locked;
+    in property <length> spacing: 0;
+    vertical-stretch: 1;
+    min-height: 0;
+    preferred-height: root.flush ? inner.preferred-height : inner.preferred-height;
+    opacity: root.locked ? 0.45 : 1;
+    animate opacity { duration: Theme.dur-fast; }
+    scroll := ScrollArea {
+        width: root.width;
+        height: root.height;
+        content-height: inner.preferred-height;
+        inner := VerticalLayout {
+            // Without an x, Slint centres an element narrower than its parent: the content
+            // would sit 4 px right of the CSS padding (half the scrollbar gutter).
+            x: 0;
+            width: root.flush ? root.width : scroll.inner-width;
+            height: max(self.preferred-height, root.height);
+            padding-left: root.flush ? 0 : 20px;
+            padding-right: root.flush ? 0 : 12px;
+            padding-top: root.flush ? 0 : 16px;
+            padding-bottom: root.flush ? 0 : 18px;
+            spacing: root.spacing;
+            // flush: the split layout fills the body (it scrolls itself)
+            alignment: root.flush ? LayoutAlignment.stretch : LayoutAlignment.start;
+            @children
+        }
+    }
+    // inert while locked
+    if root.locked: TouchArea { }
+}
+
+// .modal-foot: 12 / 20 padding, border-top, a hint of the sunken colour. Children in a row,
+// 8 px apart; put a `Rectangle { horizontal-stretch: 1; }` where the CSS has a spacer.
+export component ModalFooter {
+    height: 12px + 32px + 12px + 1px;
+    Rectangle {
+        background: Theme.modal-foot-bg;
+    }
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 1px + 12px;
+        padding-bottom: 12px;
+        spacing: 8px;
+        alignment: stretch;
+        @children
+    }
+}
+
+// ---------------------------------------------------------------- context menu
+
+export struct MenuEntry {
+    id: string,
+    label: string,
+    icon: image,
+    // A full-colour image (launcher logos): drawn as is, not tinted.
+    full-color: bool,
+    disabled: bool,
+    danger: bool,
+    // A <hr> (the other fields are ignored).
+    separator: bool,
+}
+
+// .ctx at window position (x, y), kept 8 px inside the window. Closes (calls `closed`) on a
+// press outside it, Escape, window blur or resize; picking an item calls `closed` and then
+// `activated(id)`. Show it with `if open: ContextMenu { ... closed => { open = false; } }`.
+export component ContextMenu {
+    in property <length> at-x;
+    in property <length> at-y;
+    in property <[MenuEntry]> items;
+    callback activated(string);
+    callback closed();
+    property <int> outside: Overlay.menu-outside;
+    changed outside => {
+        root.closed();
+    }
+    mount := Mount {
+        duration: Theme.d110;
+    }
+    property <length> w: clamp(col.preferred-width, 204px, 280px);
+    property <length> h: col.preferred-height;
+    property <length> px: max(0px, min(root.at-x, Overlay.window-width - root.w - 8px));
+    property <length> py: max(0px, min(root.at-y, Overlay.window-height - root.h - 8px));
+    x: root.px;
+    y: root.py + (1 - mount.shown) * -4px;
+    width: root.w;
+    height: root.h;
+    opacity: mount.shown;
+    accessible-role: AccessibleRole.list;
+    init => {
+        Overlay.menu-rect = { x: root.px, y: root.py, width: root.w, height: root.h };
+        Overlay.menu-open = true;
+        fs.focus();
+    }
+    changed h => {
+        Overlay.menu-rect = { x: root.px, y: root.py, width: root.w, height: root.h };
+    }
+    function pick(id: string) {
+        Overlay.menu-open = false;
+        root.closed();
+        root.activated(id);
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                Overlay.menu-open = false;
+                root.closed();
+                return accept;
+            }
+            reject
+        }
+    }
+    Shadow {
+        width: root.width;
+        height: root.height;
+        elevation: Theme.shadow-lg;
+        radius: 10px;
+    }
+    Rectangle {
+        border-radius: 10px;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        background: Theme.bg-elevated;
+        Specular {
+            width: parent.width;
+            height: parent.height;
+            radius: 10px;
+        }
+    }
+    TouchArea { }
+    col := VerticalLayout {
+        padding: 1px + 5px;
+        for it in root.items: Rectangle {
+            property <bool> hovered: item-ta.has-hover && !it.disabled && !it.separator;
+            height: it.separator ? 9px : 30px;
+            border-radius: Theme.r-sm;
+            background: self.hovered ? Theme.bg-hover : transparent;
+            animate background { duration: Theme.d80; }
+            opacity: it.disabled ? 0.42 : 1;
+            accessible-role: AccessibleRole.list-item;
+            accessible-label: it.label;
+            accessible-enabled: !it.disabled;
+            if it.separator: Rectangle {
+                x: 6px;
+                y: 4px;
+                width: parent.width - 12px;
+                height: 1px;
+                background: Theme.border;
+            }
+            if !it.separator: HorizontalLayout {
+                padding-left: 9px;
+                padding-right: 9px;
+                spacing: 9px;
+                if it.icon.width > 0: VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        source: it.icon;
+                        size: 15px;
+                        tint: it.full-color ? transparent : it.danger ? Theme.danger : Theme.text;
+                    }
+                }
+                Text {
+                    text: it.label;
+                    font-size: 12.5px;
+                    color: it.danger ? Theme.danger : Theme.text;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            item-ta := TouchArea {
+                enabled: !it.separator;
+                mouse-cursor: it.disabled ? MouseCursor.not-allowed : MouseCursor.pointer;
+                clicked => {
+                    if !it.disabled {
+                        root.pick(it.id);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- popover
+
+// A floating panel like .ws-pop: elevated, strong border, 12 px radius, lg shadow, pop-in
+// 140 ms. Place it at window coordinates. A press outside it and outside `anchor` (the
+// control that opened it) calls `dismissed`.
+export component Popover {
+    in property <length> at-x;
+    in property <length> at-y;
+    in property <length> panel-width: 420px;
+    in property <length> panel-height: body.preferred-height;
+    in property <Rect> anchor;
+    in property <length> radius: Theme.r-lg;
+    callback dismissed();
+    property <int> outside: Overlay.popover-outside;
+    changed outside => {
+        root.dismissed();
+    }
+    mount := Mount {
+        duration: Theme.d140;
+    }
+    x: root.at-x;
+    y: root.at-y + (1 - mount.shown) * -4px;
+    width: root.panel-width;
+    height: root.panel-height;
+    opacity: mount.shown;
+    init => {
+        Overlay.popover-rect = { x: root.at-x, y: root.at-y, width: root.panel-width, height: root.panel-height };
+        Overlay.popover-anchor = root.anchor;
+        Overlay.popover-open = true;
+    }
+    changed panel-height => {
+        Overlay.popover-rect = { x: root.at-x, y: root.at-y, width: root.panel-width, height: root.panel-height };
+    }
+    Shadow {
+        width: root.width;
+        height: root.height;
+        elevation: Theme.shadow-lg;
+        radius: root.radius;
+    }
+    Rectangle {
+        border-radius: root.radius;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        background: Theme.bg-elevated;
+        Specular {
+            width: parent.width;
+            height: parent.height;
+            radius: root.radius;
+        }
+    }
+    TouchArea { }
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: root.radius - 1px;
+        clip: true;
+        body := VerticalLayout {
+            @children
+        }
+    }
+}
+
+// ---------------------------------------------------------------- tooltip
+
+// The tooltip's box (TooltipLayer draws it; exported for the gallery).
+export component TooltipBox {
+    in property <string> text;
+    in property <length> anchor-x;
+    in property <length> anchor-y;
+    in property <bool> above;
+    mount := Mount {
+        duration: Theme.d110;
+        easing: Ease.out;
+    }
+    property <length> w: min(320px, label.preferred-width + 22px);
+    property <length> h: label.preferred-height + 14px;
+    x: clamp(root.anchor-x - root.w / 2, 8px, TipState.window-width - root.w - 8px);
+    y: (root.above ? root.anchor-y - root.h : root.anchor-y) + (1 - mount.shown) * 3px;
+    width: root.w;
+    height: root.h;
+    opacity: mount.shown;
+    Shadow {
+        width: root.width;
+        height: root.height;
+        elevation: Theme.shadow-md;
+        radius: 7px;
+        fill: Theme.tip-bg;
+    }
+    Rectangle {
+        border-radius: 7px;
+        border-width: 1px;
+        border-color: Theme.tip-border;
+        background: Theme.tip-bg;
+    }
+    label := Text {
+        x: 11px;
+        y: 7px;
+        width: root.w - 22px;
+        text: root.text;
+        font-size: 11.5px;
+        color: Theme.tip-text;
+        wrap: word-wrap;
+        line-height-factor: Theme.lh-140;
+    }
+}
+
+// The themed tooltip (Tooltips.tsx), drawn from TipState. Put one at the very end of the
+// window, sized to it.
+export component TooltipLayer {
+    if TipState.shown: TooltipBox {
+        text: TipState.text;
+        anchor-x: TipState.x;
+        anchor-y: TipState.y;
+        above: TipState.above;
+    }
+}
+
+// ---------------------------------------------------------------- combo list
+
+export struct ComboItem {
+    label: string,
+    icon: image,
+}
+
+// .combo-list: suggestions under an input (4 px below it, same width, at most 200 px tall).
+// `current` is the keyboard-highlighted / chosen row (.on).
+export component ComboList {
+    in property <[ComboItem]> items;
+    in property <int> current: -1;
+    callback pick(int);
+    mount := Mount {
+        duration: Theme.d120;
+    }
+    property <length> h: min(200px, list.preferred-height + 10px);
+    height: root.h;
+    opacity: mount.shown;
+    Shadow {
+        y: (1 - mount.shown) * -4px;
+        width: root.width;
+        height: root.height;
+        elevation: Theme.shadow-md;
+        radius: Theme.r-md;
+    }
+    Rectangle {
+        y: (1 - mount.shown) * -4px;
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        background: Theme.bg-elevated;
+        TouchArea { }
+        scroll := ScrollArea {
+            x: 1px;
+            y: 1px;
+            width: parent.width - 2px;
+            height: parent.height - 2px;
+            content-height: list.preferred-height + 8px;
+            list := VerticalLayout {
+                x: 4px;
+                y: 4px;
+                width: scroll.width - 8px;
+                for it[i] in root.items: combo-row := Rectangle {
+                    property <bool> on: i == root.current;
+                    height: 12px + max(16px, item-text.preferred-height);
+                    border-radius: Theme.r-sm;
+                    background: self.on || item-ta.has-hover ? Theme.bg-hover : transparent;
+                    animate background { duration: Theme.dur-fast; }
+                    HorizontalLayout {
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        spacing: 7px;
+                        if it.icon.width > 0: VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                source: it.icon;
+                                size: 13px;
+                                tint: Theme.text-muted;
+                            }
+                        }
+                        item-text := Text {
+                            text: it.label;
+                            font-family: Theme.mono;
+                            font-size: 12px;
+                            font-weight: combo-row.on ? 600 : 400;
+                            color: combo-row.on ? Theme.accent : Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    item-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.pick(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

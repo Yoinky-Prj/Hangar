@@ -1,0 +1,274 @@
+// Hangar design tokens: Daylight Apron (light) and Night Hangar (dark).
+// A 1:1 port of src/styles/tokens.css. Rust (src/theme.rs) sets `dark` from the Windows app
+// theme and `reduce-motion` from Windows' "Animation effects", and updates both live, the way
+// prefers-color-scheme and prefers-reduced-motion do in the WebView.
+//
+// Naming: a CSS custom property `--bg-app` is `Theme.bg-app` here. `rgba()` values are kept as
+// written in the CSS. Values that the CSS computes with color-mix() are at the bottom, named
+// after the rule that uses them.
+
+// One layer of a CSS box-shadow (x offset is always 0 in the tokens).
+export struct ShadowLayer {
+    y: length,
+    blur: length,
+    color: color,
+}
+
+// A two-layer box-shadow token (`--shadow-sm` .. `--shadow-lg`; `--shadow-xs` has one layer,
+// its second is transparent). Draw it with the kit's `Shadow` element.
+export struct Elevation {
+    a: ShadowLayer,
+    b: ShadowLayer,
+}
+
+export global Theme {
+    // ---- inputs (set from Rust) ----
+    // Windows "Choose your app mode": dark. Follows the setting live.
+    in-out property <bool> dark: false;
+    // Windows "Animation effects" off (= prefers-reduced-motion: reduce).
+    in-out property <bool> reduce-motion: false;
+
+    // ---- surfaces ----
+    out property <color> bg-app: dark ? #0f1117 : #f3f5f8;
+    out property <color> bg-sidebar: dark ? #11141c : #eff2f6;
+    out property <color> bg-surface: dark ? #151922 : #ffffff;
+    out property <color> bg-inspector: dark ? #131720 : #f8f9fc;
+    out property <color> bg-elevated: dark ? #1b202c : #ffffff;
+    out property <color> bg-sunken: dark ? #0d1016 : #e9edf3;
+    out property <color> bg-hover: dark ? rgba(255, 255, 255, 0.052) : rgba(15, 23, 42, 0.048);
+    out property <color> bg-active: dark ? rgba(255, 255, 255, 0.088) : rgba(15, 23, 42, 0.082);
+    out property <color> bg-selected: dark ? rgba(96, 165, 250, 0.14) : rgba(37, 99, 235, 0.095);
+    out property <color> bg-selected-hover: dark ? rgba(96, 165, 250, 0.19) : rgba(37, 99, 235, 0.135);
+
+    // legacy aliases (tokens.css keeps them for compatibility)
+    out property <color> bg: bg-app;
+    out property <color> panel: bg-surface;
+    out property <color> panel-2: bg-sunken;
+    out property <color> hover: bg-hover;
+    out property <color> selected: bg-selected;
+    out property <color> selected-border: dark ? rgba(110, 161, 255, 0.34) : rgba(37, 99, 235, 0.28);
+
+    // ---- borders & specular highlights ----
+    out property <color> border: dark ? rgba(255, 255, 255, 0.082) : rgba(15, 23, 42, 0.095);
+    out property <color> border-subtle: dark ? rgba(255, 255, 255, 0.048) : rgba(15, 23, 42, 0.055);
+    out property <color> border-strong: dark ? rgba(255, 255, 255, 0.15) : rgba(15, 23, 42, 0.17);
+    out property <color> specular: dark ? rgba(255, 255, 255, 0.055) : rgba(255, 255, 255, 0.85);
+    out property <color> ring: dark ? rgba(110, 161, 255, 0.42) : rgba(37, 99, 235, 0.32);
+
+    // ---- ink ----
+    out property <color> text: dark ? #edf1f7 : #111827;
+    out property <color> text-secondary: dark ? #a0abc0 : #475467;
+    out property <color> text-muted: dark ? #828fa6 : #5d6a7e;
+    out property <color> muted: text-secondary;
+    out property <color> faint: text-muted;
+
+    // ---- brand accent (cobalt) ----
+    out property <color> accent: dark ? #6ea1ff : #2563eb;
+    out property <color> accent-solid: dark ? #2b6ae6 : #2563eb;
+    out property <color> accent-solid-hover: dark ? #3b78f0 : #1d4ed8;
+    out property <color> accent-solid-active: dark ? #255bc7 : #1e40af;
+    out property <color> accent-text: #ffffff;
+    out property <color> accent-soft: dark ? rgba(110, 161, 255, 0.14) : rgba(37, 99, 235, 0.1);
+    out property <color> accent-border: dark ? rgba(110, 161, 255, 0.3) : rgba(37, 99, 235, 0.24);
+
+    // ---- semantic status ----
+    out property <color> ok: dark ? #4ade80 : #15803d;
+    out property <color> ok-soft: dark ? rgba(74, 222, 128, 0.13) : rgba(22, 163, 74, 0.11);
+    out property <color> ok-border: dark ? rgba(74, 222, 128, 0.26) : rgba(22, 163, 74, 0.24);
+
+    out property <color> warn: dark ? #fbbf24 : #a15c07;
+    out property <color> warn-soft: dark ? rgba(251, 191, 36, 0.13) : rgba(217, 119, 6, 0.12);
+    out property <color> warn-border: dark ? rgba(251, 191, 36, 0.28) : rgba(217, 119, 6, 0.28);
+
+    out property <color> danger: dark ? #f87171 : #c82829;
+    out property <color> danger-solid: #dc2626;
+    out property <color> danger-solid-hover: dark ? #ef4444 : #b91c1c;
+    out property <color> danger-soft: dark ? rgba(248, 113, 113, 0.14) : rgba(220, 38, 38, 0.1);
+    out property <color> danger-border: dark ? rgba(248, 113, 113, 0.3) : rgba(220, 38, 38, 0.25);
+
+    out property <color> violet: dark ? #c084fc : #6d28d9;
+    out property <color> violet-soft: dark ? rgba(192, 132, 252, 0.14) : rgba(124, 58, 237, 0.1);
+    out property <color> violet-border: dark ? rgba(192, 132, 252, 0.28) : rgba(124, 58, 237, 0.24);
+
+    out property <color> teal: dark ? #2dd4bf : #0f766e;
+    out property <color> teal-soft: dark ? rgba(45, 212, 191, 0.13) : rgba(13, 148, 136, 0.11);
+    out property <color> teal-border: dark ? rgba(45, 212, 191, 0.28) : rgba(13, 148, 136, 0.25);
+
+    // ---- section identity (the bays of app-icon.svg) ----
+    out property <color> sec-projects: dark ? #6ea1ff : #2563eb;
+    out property <color> sec-projects-soft: dark ? rgba(110, 161, 255, 0.15) : rgba(37, 99, 235, 0.11);
+    out property <color> sec-reference: dark ? #2dd4bf : #0f766e;
+    out property <color> sec-reference-soft: dark ? rgba(45, 212, 191, 0.14) : rgba(13, 148, 136, 0.11);
+    out property <color> sec-archive: dark ? #fbbf24 : #b45309;
+    out property <color> sec-archive-soft: dark ? rgba(251, 191, 36, 0.14) : rgba(217, 119, 6, 0.12);
+
+    // ---- elevation ----
+    out property <Elevation> shadow-xs: dark
+        ? { a: { y: 1px, blur: 2px, color: rgba(0, 0, 0, 0.32) }, b: { y: 0, blur: 0, color: transparent } }
+        : { a: { y: 1px, blur: 2px, color: rgba(15, 23, 42, 0.05) }, b: { y: 0, blur: 0, color: transparent } };
+    out property <Elevation> shadow-sm: dark
+        ? { a: { y: 2px, blur: 8px, color: rgba(0, 0, 0, 0.36) }, b: { y: 1px, blur: 2px, color: rgba(0, 0, 0, 0.24) } }
+        : { a: { y: 2px, blur: 6px, color: rgba(15, 23, 42, 0.06) }, b: { y: 1px, blur: 2px, color: rgba(15, 23, 42, 0.04) } };
+    out property <Elevation> shadow-md: dark
+        ? { a: { y: 14px, blur: 36px, color: rgba(0, 0, 0, 0.52) }, b: { y: 3px, blur: 8px, color: rgba(0, 0, 0, 0.3) } }
+        : { a: { y: 10px, blur: 26px, color: rgba(15, 23, 42, 0.11) }, b: { y: 2px, blur: 6px, color: rgba(15, 23, 42, 0.06) } };
+    out property <Elevation> shadow-lg: dark
+        ? { a: { y: 28px, blur: 64px, color: rgba(0, 0, 0, 0.66) }, b: { y: 6px, blur: 18px, color: rgba(0, 0, 0, 0.4) } }
+        : { a: { y: 22px, blur: 54px, color: rgba(15, 23, 42, 0.18) }, b: { y: 4px, blur: 14px, color: rgba(15, 23, 42, 0.08) } };
+    out property <Elevation> shadow: shadow-md;
+
+    // ---- scrollbars, tooltips, backdrop ----
+    out property <color> scroll-thumb: dark ? rgba(255, 255, 255, 0.14) : rgba(15, 23, 42, 0.13);
+    out property <color> scroll-thumb-hover: dark ? rgba(255, 255, 255, 0.25) : rgba(15, 23, 42, 0.26);
+    out property <color> scroll-thumb-active: dark ? rgba(255, 255, 255, 0.36) : rgba(15, 23, 42, 0.38);
+    out property <color> tip-bg: dark ? #252b3b : #151b26;
+    out property <color> tip-text: dark ? #eef2f8 : #f3f5f8;
+    out property <color> tip-border: dark ? rgba(255, 255, 255, 0.14) : rgba(255, 255, 255, 0.1);
+    out property <color> backdrop: dark ? rgba(4, 6, 12, 0.62) : rgba(15, 23, 42, 0.34);
+
+    // ---- radii ----
+    out property <length> r-xs: 4px;
+    out property <length> r-sm: 6px;
+    out property <length> r-md: 8px;
+    out property <length> r-lg: 12px;
+    out property <length> r-xl: 16px;
+    out property <length> r-pill: 999px;
+    out property <length> radius: r-md;
+
+    // ---- typography ----
+    // The CSS stacks fall back to "Segoe UI Variable" / "Segoe UI"; Windows 11 always has these.
+    out property <string> font-sans: "Segoe UI Variable Text";
+    out property <string> font-display: "Segoe UI Variable Display";
+    out property <string> mono: "Cascadia Mono";
+    out property <length> font-size: 13px; // body
+    // CSS `font-weight: 500`. WebView2 (DirectWrite) draws Segoe UI Variable's Semibold for
+    // it (500 and 600 look the same in the app), while Slint would interpolate a true 500,
+    // which looks too light. Use this wherever the CSS says 500; 300 / 400 / 600 / 700 match.
+    out property <int> medium: 600;
+    // CSS line-height as Slint line-height-factor. Segoe UI Variable's natural line is
+    // 1.34 em in Slint (measured), so 1.45 -> 1.082, 1.5 -> 1.119, 1.4 -> 1.045. The factor
+    // only spaces lines apart: CSS also puts half the leading above the first line and below
+    // the last, so pad wrapped text by `half-leading-*` (x font size) to get the same height.
+    out property <float> lh-145: 1.082;
+    out property <float> lh-150: 1.119;
+    out property <float> lh-140: 1.045;
+    out property <float> half-leading-145: 0.055;
+    out property <float> half-leading-150: 0.08;
+    out property <float> half-leading-140: 0.03;
+
+    // ---- motion ----
+    // `animate x { duration: Theme.dur-fast; easing: Ease.out; }`. With reduce-motion,
+    // every duration is 0 and the endless animations (spinners, indeterminate progress) stop,
+    // as `animation-duration: 0.01ms; animation-iteration-count: 1` does in tokens.css.
+    out property <duration> dur-fast: reduce-motion ? 0ms : 110ms;
+    out property <duration> dur-med: reduce-motion ? 0ms : 180ms;
+    // Durations the CSS writes as literals, by their value (each is 0 with reduce-motion).
+    out property <duration> d80: reduce-motion ? 0ms : 80ms;
+    out property <duration> d90: reduce-motion ? 0ms : 90ms;
+    out property <duration> d110: reduce-motion ? 0ms : 110ms;
+    out property <duration> d120: reduce-motion ? 0ms : 120ms;
+    out property <duration> d140: reduce-motion ? 0ms : 140ms;
+    out property <duration> d150: reduce-motion ? 0ms : 150ms;
+    out property <duration> d160: reduce-motion ? 0ms : 160ms;
+    out property <duration> d170: reduce-motion ? 0ms : 170ms;
+    out property <bool> motion: !reduce-motion;
+
+    // ---- values the CSS computes with color-mix() ----
+    // .btn:hover border: color-mix(in srgb, var(--text) 24%, transparent)
+    out property <color> btn-hover-border: text.with-alpha(0.24);
+    // .input:hover border: color-mix(in srgb, var(--text) 28%, transparent)
+    out property <color> input-hover-border: text.with-alpha(0.28);
+    // .btn.primary border: color-mix(in srgb, var(--accent-solid) 80%, #000)
+    out property <color> accent-solid-border: accent-solid.mix(#000000, 0.8);
+    // .btn.primary shadow: 0 1px 3px / hover 0 3px 10px color-mix(accent-solid 35% / 38%, transparent)
+    out property <color> accent-solid-glow: accent-solid.with-alpha(0.35);
+    out property <color> accent-solid-glow-hover: accent-solid.with-alpha(0.38);
+    // ::selection: color-mix(in srgb, var(--accent) 30%, transparent)
+    out property <color> selection: accent.with-alpha(0.3);
+    // button.pill-link:hover: color-mix(in srgb, var(--accent) 18%, transparent)
+    out property <color> pill-link-hover: accent.with-alpha(0.18);
+    // .segmented button.on (the dark theme overrides both)
+    out property <color> segmented-on-bg: dark ? #252c3d : bg-elevated;
+    out property <color> segmented-on-border: dark ? rgba(255, 255, 255, 0.16) : border-strong;
+    // .btn.small.update-btn:hover text
+    out property <color> update-hover-text: dark ? #07190e : #ffffff;
+    // .modal-foot, .tabs, .ws-pop-search/.ws-pop-foot backgrounds: bg-sunken at 48 / 36 / 45 %
+    out property <color> modal-foot-bg: bg-sunken.with-alpha(0.48);
+    out property <color> tabs-bg: bg-sunken.with-alpha(0.36);
+    out property <color> popover-band-bg: bg-sunken.with-alpha(0.45);
+    // .brand .logo gradient: color-mix(accent-solid 86%, #9bc0ff) -> accent-solid
+    out property <color> logo-top: accent-solid.mix(#9bc0ff, 0.86);
+    // Windows caption close button (overlays.css .winctl .close)
+    out property <color> win-close-hover: #c42b1c;
+    out property <color> win-close-active: #a52215;
+}
+
+// --ease-out and --ease-spring. A separate global because easing properties can't be part of
+// the Rust API (Theme is exported to Rust).
+export global Ease {
+    out property <easing> out: cubic-bezier(0.2, 0, 0, 1);
+    out property <easing> spring: cubic-bezier(0.16, 1, 0.3, 1);
+    // CSS `ease-in-out` (progress-slide) and `ease-out` keywords
+    out property <easing> css-ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
+    out property <easing> css-ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+// CSS color-mix(in srgb, a p%, b): premultiplied-alpha interpolation, needed when b (or a)
+// is translucent, e.g. color-mix(in srgb, var(--cat-color) 38%, var(--border)).
+export global Mix {
+    public pure function srgb(a: color, b: color, p: float) -> color {
+        let aa = a.alpha / 255.0;
+        let ba = b.alpha / 255.0;
+        let alpha = aa * p + ba * (1 - p);
+        if alpha <= 0 {
+            return transparent;
+        }
+        return rgba(
+            (a.red * aa * p + b.red * ba * (1 - p)) / alpha,
+            (a.green * aa * p + b.green * ba * (1 - p)) / alpha,
+            (a.blue * aa * p + b.blue * ba * (1 - p)) / alpha,
+            alpha);
+    }
+}
+
+// The colour a tone name stands for (pills, view badges, icons). "" = the neutral look.
+export global Tone {
+    public pure function fg(tone: string) -> color {
+        if tone == "ok" { return Theme.ok; }
+        if tone == "warn" { return Theme.warn; }
+        if tone == "danger" { return Theme.danger; }
+        if tone == "accent" { return Theme.accent; }
+        if tone == "violet" { return Theme.violet; }
+        if tone == "teal" { return Theme.teal; }
+        if tone == "projects" { return Theme.sec-projects; }
+        if tone == "reference" { return Theme.sec-reference; }
+        if tone == "archive" { return Theme.sec-archive; }
+        if tone == "muted" { return Theme.text-muted; }
+        return Theme.text-secondary;
+    }
+    public pure function soft(tone: string) -> color {
+        if tone == "ok" { return Theme.ok-soft; }
+        if tone == "warn" { return Theme.warn-soft; }
+        if tone == "danger" { return Theme.danger-soft; }
+        if tone == "accent" { return Theme.accent-soft; }
+        if tone == "violet" { return Theme.violet-soft; }
+        if tone == "teal" { return Theme.teal-soft; }
+        if tone == "projects" { return Theme.sec-projects-soft; }
+        if tone == "reference" { return Theme.sec-reference-soft; }
+        if tone == "archive" { return Theme.sec-archive-soft; }
+        return Theme.bg-sunken;
+    }
+    // Border of a toned pill (.pill.sec-* borrow the accent / teal / warn borders).
+    public pure function border(tone: string) -> color {
+        if tone == "ok" { return Theme.ok-border; }
+        if tone == "warn" { return Theme.warn-border; }
+        if tone == "danger" { return Theme.danger-border; }
+        if tone == "accent" { return Theme.accent-border; }
+        if tone == "violet" { return Theme.violet-border; }
+        if tone == "teal" { return Theme.teal-border; }
+        if tone == "projects" { return Theme.accent-border; }
+        if tone == "reference" { return Theme.teal-border; }
+        if tone == "archive" { return Theme.warn-border; }
+        return Theme.border;
+    }
+}

@@ -1,0 +1,235 @@
+// Building blocks the kit's widgets share: CSS box-shadow layers, the inset specular line,
+// focus outlines / rings, the tooltip trigger, and text styles from base.css.
+import { Theme, Elevation, Ease } from "../theme.slint";
+
+// Forces a widget's interaction state, so the gallery can show hover / active / focus
+// side by side. Leave it at `none` everywhere else.
+export enum Preview { none, hover, active, focus }
+
+// Keyboard vs pointer, for :focus-visible. Rust (src/shell/overlay.rs) sets `keyboard` to
+// true on a key press and false on a pointer press, the heuristic browsers use: focus rings
+// show after Tab or typing, not after a click.
+export global FocusState {
+    in-out property <bool> keyboard: false;
+}
+
+// Tooltip state, written by TipTrigger and drawn by the kit's TooltipLayer (once, at the top
+// of the window). Rust clears `shown` on any press, key, wheel or when the window loses focus
+// (Tooltips.tsx dismisses on mousedown, keydown, scroll and blur).
+export global TipState {
+    in-out property <string> text;
+    in-out property <bool> shown;
+    // Anchor: x of the tip's centre, y of the edge it sits against, and which edge.
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <bool> above;
+    // Which trigger owns the tip (so leaving another element doesn't hide it).
+    in-out property <int> owner;
+    in-out property <int> next-id: 1;
+    // Set by the window (the tip is kept inside it).
+    in-out property <length> window-width: 1000px;
+    in-out property <length> window-height: 800px;
+    // Bumped by Rust on press / key / wheel / blur; triggers hide until the pointer leaves.
+    in-out property <int> dismissed: 0;
+    public function take-id() -> int {
+        self.next-id += 1;
+        return self.next-id;
+    }
+}
+
+// The tooltip behaviour of Tooltips.tsx for one element: after 380 ms over it, show `text`
+// centred under it (above it when it is within 48 px of the window's bottom). Elements wider
+// than 280 px anchor at the pointer instead. Put one inside an element and feed it the
+// element's hover state and geometry; most kit widgets do this for their `tooltip` property.
+export component TipTrigger {
+    in property <string> text;
+    in property <bool> hovered;
+    // Absolute geometry of the owner (self.absolute-position, width, height).
+    in property <Point> origin;
+    in property <length> owner-width;
+    in property <length> owner-height;
+    // Pointer x relative to the owner (TouchArea.mouse-x), for wide owners.
+    in property <length> mouse-x;
+    property <int> id: 0;
+    property <int> seen-dismiss: TipState.dismissed;
+    width: 0;
+    height: 0;
+
+    function show() {
+        if self.text == "" {
+            return;
+        }
+        if self.id == 0 {
+            self.id = TipState.take-id();
+        }
+        TipState.text = self.text;
+        TipState.above = self.origin.y + self.owner-height + 48px > TipState.window-height;
+        TipState.x = self.owner-width > 280px ? self.origin.x + self.mouse-x : self.origin.x + self.owner-width / 2;
+        TipState.y = TipState.above ? self.origin.y - 6px : self.origin.y + self.owner-height + 6px;
+        TipState.owner = self.id;
+        TipState.shown = true;
+    }
+
+    timer := Timer {
+        interval: 380ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if root.hovered && root.seen-dismiss == TipState.dismissed {
+                root.show();
+            }
+        }
+    }
+
+    changed hovered => {
+        if self.hovered {
+            self.seen-dismiss = TipState.dismissed;
+            timer.running = false;
+            timer.running = true;
+        } else {
+            timer.running = false;
+            if TipState.owner == self.id && self.id != 0 {
+                TipState.shown = false;
+            }
+        }
+    }
+    // The title changes while shown (Tooltips.tsx follows a changing title).
+    changed text => {
+        if TipState.shown && TipState.owner == self.id && self.id != 0 {
+            if self.text == "" {
+                TipState.shown = false;
+            } else {
+                TipState.text = self.text;
+            }
+        }
+    }
+}
+
+// Two box-shadow layers for a surface. Slint draws a shadow in proportion to the casting
+// element's fill alpha (CSS filter: drop-shadow), while CSS box-shadow ignores it, so the
+// casters here are opaque and must sit behind an opaque surface of the same size and radius.
+// Usage, as the first child of the surface: `Shadow { elevation: Theme.shadow-md; radius: 10px; }`
+export component Shadow {
+    in property <Elevation> elevation;
+    in property <length> radius;
+    // The surface's colour (casters are drawn in it, hidden under the surface).
+    in property <color> fill: Theme.bg-elevated;
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        border-radius: root.radius;
+        background: root.fill;
+        drop-shadow-offset-y: root.elevation.b.y;
+        drop-shadow-blur: root.elevation.b.blur;
+        drop-shadow-color: root.elevation.b.color;
+    }
+    Rectangle {
+        width: root.width;
+        height: root.height;
+        border-radius: root.radius;
+        background: root.fill;
+        drop-shadow-offset-y: root.elevation.a.y;
+        drop-shadow-blur: root.elevation.a.blur;
+        drop-shadow-color: root.elevation.a.color;
+    }
+}
+
+// CSS `box-shadow: inset 0 1px 0 <color>`: a 1 px band along the top of the padding box that
+// follows the rounded corners. Place it inside the element, sized to the element.
+// `inset` = the element's border width, `radius` = its border radius.
+export component Specular {
+    in property <color> color: Theme.specular;
+    in property <length> radius;
+    in property <length> inset: 1px;
+    // The padding box, clipped to its rounded shape...
+    Rectangle {
+        x: root.inset;
+        y: root.inset;
+        width: root.width - 2 * root.inset;
+        height: root.height - 2 * root.inset;
+        border-radius: max(0px, root.radius - root.inset);
+        clip: true;
+        // ...minus itself moved down 1 px: a ring whose inner edge is that moved box.
+        Rectangle {
+            x: -2px;
+            y: 1px - 2px;
+            width: parent.width + 4px;
+            height: parent.height + 4px;
+            border-radius: max(0px, root.radius - root.inset) + 2px;
+            border-width: 2px;
+            border-color: root.color;
+        }
+    }
+}
+
+// :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }, around an element
+// of the given radius. Place it inside the element, sized to the element.
+export component FocusOutline {
+    in property <bool> shown;
+    in property <length> radius;
+    in property <length> offset: 2px;
+    in property <color> color: Theme.accent;
+    visible: self.shown;
+    Rectangle {
+        x: -root.offset - 2px;
+        y: -root.offset - 2px;
+        width: root.width + 2 * (root.offset + 2px);
+        height: root.height + 2 * (root.offset + 2px);
+        border-radius: root.radius + root.offset + 2px;
+        border-width: 2px;
+        border-color: root.color;
+    }
+}
+
+// box-shadow: 0 0 0 3px var(--ring): the soft ring of focused inputs and checkboxes.
+export component FocusRing {
+    in property <bool> shown;
+    in property <length> radius;
+    in property <length> spread: 3px;
+    Rectangle {
+        x: -root.spread;
+        y: -root.spread;
+        width: root.width + 2 * root.spread;
+        height: root.height + 2 * root.spread;
+        border-radius: root.radius + root.spread;
+        border-width: root.spread;
+        border-color: root.shown ? Theme.ring : transparent;
+        animate border-color { duration: Theme.dur-fast; easing: Ease.out; }
+    }
+}
+
+// ---- text styles (base.css utilities) ----
+
+// .hint: 12px, line-height 1.5, secondary ink. Wraps.
+export component Hint inherits Text {
+    font-size: 12px;
+    color: Theme.text-secondary;
+    wrap: word-wrap;
+    line-height-factor: Theme.lh-150;
+}
+
+// .mono: Cascadia Mono 12px.
+export component Mono inherits Text {
+    font-family: Theme.mono;
+    font-size: 12px;
+    color: Theme.text;
+}
+
+// Section heading in caps (SECTIONS, OVERVIEW...): workspace.css .side-label / .panel-label.
+export component Caps inherits Text {
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.63px; // 0.06em
+    color: Theme.text-muted;
+    vertical-alignment: center;
+}
+
+// h2 in a .panel-card / modal head: Segoe UI Variable Display.
+export component Heading inherits Text {
+    font-family: Theme.font-display;
+    font-size: 15.5px;
+    font-weight: 600;
+    letter-spacing: -0.23px; // -0.015em
+    color: Theme.text;
+    vertical-alignment: center;
+}

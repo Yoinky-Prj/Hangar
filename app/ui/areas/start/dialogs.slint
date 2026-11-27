@@ -1,0 +1,192 @@
+// WorkspaceSetup.tsx (WorkspaceSetupDialog) and CloseGuard.tsx.
+import { Theme, Icons, Icon, Spinner, Button, ButtonKind, Modal, ModalBody, Callout } from "../../kit/kit.slint";
+import { App } from "../../shell/app.slint";
+import { SetupApi, CloseGuardApi } from "api.slint";
+import { LineText, WrapText } from "parts.slint";
+import { SetupPreview } from "setup-preview.slint";
+import { FlexFooter } from "footer.slint";
+
+// <WorkspaceSetupDialog path entryCount onCreated onClose />: "Set up a new workspace" for a
+// folder added from the top bar.
+export component WorkspaceSetupDialog inherits Modal {
+    title: "Set up a new workspace";
+    dialog-width: 520px;
+    locked: SetupApi.busy;
+    close => {
+        SetupApi.close();
+    }
+    // Opened from the switcher, whose focused search box goes away at the same time: take the
+    // focus back once it's gone (else it lands on the × and shows its ring).
+    Timer {
+        interval: 30ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.focus-dialog();
+        }
+    }
+    ModalBody {
+        locked: SetupApi.busy;
+        SetupPreview {
+            path: SetupApi.path;
+            entry-count: SetupApi.entry-count;
+        }
+    }
+    FlexFooter {
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Cancel";
+                enabled: !SetupApi.busy;
+                clicked => {
+                    SetupApi.close();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Create workspace";
+                kind: ButtonKind.primary;
+                busy: SetupApi.busy;
+                enabled: !SetupApi.busy;
+                clicked => {
+                    SetupApi.create();
+                }
+            }
+        }
+    }
+}
+
+// <CloseGuard />: "Still working" (z-index 90), asked when the window is closed while jobs
+// run. The list follows App.jobs while it's open.
+export component CloseGuardDialog inherits Modal {
+    property <bool> any: App.jobs.length > 0;
+    title: "Still working";
+    dialog-width: 480px;
+    locked: CloseGuardApi.stopping;
+    close => {
+        if !CloseGuardApi.stopping {
+            CloseGuardApi.keep-working();
+        }
+    }
+    ModalBody {
+        locked: CloseGuardApi.stopping;
+        // .callout.warn (margin-bottom 14)
+        Callout {
+            tone: "warn";
+            icon: Icons.info;
+            text: "Closing Hangar now stops this partway." + (CloseGuardApi.half-copied ? " A half-copied folder would be left in the workspace." : "");
+        }
+        Rectangle {
+            height: 14px;
+        }
+        if !root.any: WrapText {
+            text: "Everything has finished. You can close Hangar now.";
+            font-size: 12px;
+            lh: 1.5;
+            color: Theme.text-secondary;
+        }
+        // ul.job-list: padding 8 12, sunken, 6 px between items
+        if root.any: Rectangle {
+            border-radius: Theme.r-md;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.bg-sunken;
+            VerticalLayout {
+                padding-left: 13px;
+                padding-right: 13px;
+                padding-top: 9px;
+                padding-bottom: 9px;
+                spacing: 6px;
+                for j in App.jobs: HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Spinner {
+                            size: 14px;
+                            tint: Theme.accent;
+                        }
+                    }
+                    LineText {
+                        horizontal-stretch: 1;
+                        text: j.label;
+                        font-size: 12.5px;
+                        color: Theme.text;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+    }
+    FlexFooter {
+        if root.any: VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Close anyway";
+                kind: ButtonKind.danger;
+                enabled: !CloseGuardApi.stopping;
+                tooltip: "Close right away, leaving the work unfinished";
+                clicked => {
+                    CloseGuardApi.close-now();
+                }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        if root.any && CloseGuardApi.cancellable: VerticalLayout {
+            alignment: center;
+            Button {
+                text: CloseGuardApi.stopping ? "Stopping…" : "Cancel & close";
+                busy: CloseGuardApi.stopping;
+                icon-size: 13px;
+                enabled: !CloseGuardApi.stopping;
+                tooltip: "Stop it cleanly (removing any half-cloned folder), then close";
+                clicked => {
+                    CloseGuardApi.cancel-and-close();
+                }
+            }
+        }
+        // autoFocus on the primary button (once the dialog has taken the focus on mount)
+        if root.any: VerticalLayout {
+            alignment: center;
+            keep := Button {
+                text: "Keep working";
+                kind: ButtonKind.primary;
+                enabled: !CloseGuardApi.stopping;
+                clicked => {
+                    CloseGuardApi.keep-working();
+                }
+            }
+            Timer {
+                interval: 1ms;
+                triggered => {
+                    self.running = false;
+                    keep.focus();
+                }
+            }
+        }
+        // Everything finished meanwhile: just "Close Hangar".
+        if !root.any: VerticalLayout {
+            alignment: center;
+            close-btn := Button {
+                text: "Close Hangar";
+                kind: ButtonKind.primary;
+                clicked => {
+                    CloseGuardApi.close-now();
+                }
+            }
+            Timer {
+                interval: 1ms;
+                triggered => {
+                    self.running = false;
+                    close-btn.focus();
+                }
+            }
+        }
+    }
+}

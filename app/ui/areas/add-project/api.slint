@@ -1,0 +1,156 @@
+// Interface of the "add-project" area: AddProjectDialog.tsx. Rust side:
+// src/areas/add_project/. Opened with App.open-add-project(tab).
+//
+// AddProjectDialog({ ws, account, projects, initialTab, repoCache, setRepoCache, onClose,
+// onAdded, openSettings }): ws / account / projects are App state; repoCache lives in Rust;
+// onAdded and openSettings go through App and Rust. Rust keeps the React state and derives
+// everything Slint can't (filtered lists, trimmed checks, async results); text fields are
+// two-way bound here and read back by Rust when a job starts.
+import { GhRepo, RepoRef, ImportInspection, ImportReport, JobProgress } from "../../api/types.slint";
+import { ComboItem } from "../../kit/kit.slint";
+
+// One repo of "your repos" or the search results, with what repoItem() derives from it.
+export struct RepoRow {
+    repo: GhRepo,
+    // existing.has(remoteKey(r)): already in the workspace (.disabled, "in workspace" pill)
+    in-ws: bool,
+    // It is the picked (From GitHub) / found (Search / URL) repo: .repo-item.on
+    on: bool,
+    // r.stars.toLocaleString() ("" when 0: no star count shown)
+    stars: string,
+    // relTime(r.pushedAt)
+    pushed: string,
+}
+
+// A CategoryPicker chip: ws.config.categories with `on` = value.includes(id).
+export struct CategoryPick {
+    id: string,
+    name: string,
+    color: color,
+    on: bool,
+}
+
+export global AddProjectApi {
+    in-out property <bool> open;
+    // AddTab: "github" | "url" | "new" | "import"
+    in-out property <string> tab: "github";
+    // run(): a clone / import / create is running; the dialog is locked (Modal locked).
+    in-out property <bool> busy;
+    // JobBar: progressLabel(progress) ("Starting…" before the first event) and
+    // progressPct(progress) / 100 (-1 = indeterminate)
+    in-out property <string> progress-label: "Starting…";
+    in-out property <float> progress-value: -1;
+    // The running job's last job-progress event (as React keeps it).
+    in-out property <JobProgress> progress;
+
+    // ---- sharedFields() ----
+    // section: "projects" | "reference" (strings: the kit's Segmented binds two-way to them)
+    in-out property <string> section: "projects";
+    in-out property <[CategoryPick]> categories;
+    in-out property <bool> recurse-submodules: true;
+    // folder / autoFolder (suggestFolderName) / displayName
+    in-out property <string> folder;
+    in-out property <string> auto-folder;
+    in-out property <string> display-name;
+
+    // ---- From GitHub: your repos ----
+    // repos !== null (the cached list counts)
+    in-out property <bool> repos-loaded;
+    // reposErr ("" = none): shown in place of a missing list
+    in-out property <string> repos-error;
+    in-out property <bool> repos-loading;
+    // `shown`: filtered by owner and filter, in GitHub's order
+    in-out property <[RepoRow]> repos;
+    // `owners`: yours first, then your organizations', then the rest
+    in-out property <[string]> owners;
+    // "all" or an owner
+    in-out property <string> owner: "all";
+    in-out property <string> filter;
+    // pick (full name; "" = none)
+    in-out property <string> picked;
+    // Bumped when a repo item is clicked (a click on a non-focusable item takes the focus
+    // off the search box in the browser).
+    in-out property <int> item-clicks;
+
+    // ---- Search / URL ----
+    // urlInput
+    in-out property <string> query;
+    // query.trim().length >= 2
+    in-out property <bool> query-long;
+    // parsed: parseRepo(urlInput) (an owner/repo or URL was typed)
+    in-out property <bool> has-parsed;
+    in-out property <RepoRef> parsed;
+    in-out property <bool> searching;
+    // results !== null
+    in-out property <bool> results-loaded;
+    in-out property <[RepoRow]> results;
+    // searchErr ("" = none)
+    in-out property <string> search-error;
+
+    // ---- the repo to clone (`target`) ----
+    in-out property <bool> has-target;
+    // `${owner}/${repo}` (the project-name placeholder)
+    in-out property <string> target-label;
+    // `already`: SECTION_LABEL[section]\folder of the project with that remote ("" = none)
+    in-out property <string> already;
+
+    // ---- clone options ----
+    in-out property <string> branch;
+    // BranchInput matches (at most 8) and the one equal to the text (-1 = none)
+    in-out property <[ComboItem]> branch-matches;
+    in-out property <int> branch-current: -1;
+    // How far the open branch list reaches below the branch field (0 when closed): the body
+    // grows by what reaches past its content, as an absolutely positioned .combo-list extends
+    // the scrollable area in CSS.
+    in-out property <length> branch-overhang;
+    // History: "full" | "shallow" ("Latest commit only")
+    in-out property <string> history: "full";
+
+    // ---- New ----
+    in-out property <string> new-name;
+    // newName.trim() !== ""
+    in-out property <bool> new-name-ok;
+    // autoFolder && autoFolder !== newName.trim(): "Folder will be named …"
+    in-out property <bool> show-new-folder;
+    in-out property <bool> init-git: true;
+
+    // ---- Import folder ----
+    in-out property <bool> has-import;
+    in-out property <ImportInspection> import;
+    // impName
+    in-out property <string> import-name;
+    // impName.trim() !== ""
+    in-out property <bool> import-name-ok;
+    // the project-name placeholder: owner/repo, else impName || folder
+    in-out property <string> import-label;
+    in-out property <bool> skip-regenerable: true;
+    // The last import's report (also in the success toast).
+    in-out property <ImportReport> report;
+
+    // onClose (and guardedClose: ignored while busy)
+    callback close();
+    // Tabs onChange: also clears folder, display name and categories
+    callback set-tab(string);
+    // The dialog appeared, or the GitHub account changed while it's open
+    callback account-changed();
+    callback refresh-repos();
+    callback filter-edited(string);
+    callback set-owner(string);
+    // setPick(r) / setFound(r) by full name
+    callback pick(string);
+    callback found(string);
+    callback query-edited(string);
+    // "Search again" (searchNonce)
+    callback search-again();
+    callback toggle-category(string);
+    callback branch-edited(string);
+    callback new-name-edited(string);
+    callback import-name-edited(string);
+    callback clone();
+    callback create();
+    callback choose-import();
+    callback start-import();
+    callback cancel-job();
+    // openSettings("github" | "categories")
+    callback open-settings(string);
+}

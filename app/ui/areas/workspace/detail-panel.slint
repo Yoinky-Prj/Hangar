@@ -1,0 +1,1688 @@
+// DetailPanel.tsx: the right-hand panel (DetailPanel, SubmoduleDetail, Summary), with
+// GitSection / GitInfo, the submodule list, the inline rename and the category picker
+// (common.tsx CategoryPicker). workspace.css .detail-*, .dsec*, .stat*, .attention, .kbd-bar.
+//
+// Size note: Slint inlines a component at every use when it has @children or binds opacity /
+// visible / drop-shadow on its root, which multiplies the generated Rust. The pieces here
+// avoid both (cards are a CardBg behind a layout, sections a SecHead before their content).
+import { Theme, Ease, Mix, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, Pill, PillLink, Callout, CategoryToggle, Kbd, FocusRing, TipTrigger, Shadow } from "../../kit/kit.slint";
+import { App } from "../../shell/app.slint";
+import { Category, SubmoduleInfo, StatusState, GitStatus, WorkspaceView, Section, SourceKind, ProjectEntry } from "../../api/types.slint";
+import { ListRow, WorkspaceApi, DetailView, CatToggle, SubItem, AttentionRow, ViewCounts, ViewKind } from "api.slint";
+import { BranchesSection } from "branches.slint";
+import { OpenButtons } from "launchers.slint";
+import { SecTitle, SecHead, CardBg, KvLine, KvKey, KvText, PathBar, SpinHint, TextLink } from "common.slint";
+
+global Labels {
+    // SECTION_LABEL
+    public pure function section(s: Section) -> string {
+        if s == Section.projects {
+            return "Projects";
+        }
+        if s == Section.reference {
+            return "Reference";
+        }
+        return "Archive";
+    }
+    public pure function section-tone(s: Section) -> string {
+        if s == Section.projects {
+            return "projects";
+        }
+        if s == Section.reference {
+            return "reference";
+        }
+        return "archive";
+    }
+    // SOURCE_LABEL
+    public pure function source(k: SourceKind) -> string {
+        if k == SourceKind.clone {
+            return "Cloned";
+        }
+        if k == SourceKind.new {
+            return "Created in Hangar";
+        }
+        if k == SourceKind.import {
+            return "Imported";
+        }
+        return "Adopted";
+    }
+    // pullBlocker(s): why Pull can't run right now ("" = it can)
+    public pure function pull-blocker(state: StatusState, s: GitStatus) -> string {
+        if state != StatusState.ok {
+            return "Reading repo…";
+        }
+        if s.remotes.length == 0 {
+            return "This repo has no remote.";
+        }
+        if s.unborn {
+            return "This repo has no commits yet.";
+        }
+        if s.detached {
+            return "Detached HEAD: put it on a branch first.";
+        }
+        if s.upstream == "" {
+            return (s.branch != "" ? s.branch : "This branch") + " has no upstream branch.";
+        }
+        return "";
+    }
+}
+
+// <h2>: Segoe UI Variable Display 17px / 650, -0.02em, line-height 1.25, wraps.
+component Title inherits Text {
+    font-family: Theme.font-display;
+    font-size: 17px;
+    font-weight: 650;
+    letter-spacing: -0.34px;
+    color: Theme.text;
+    wrap: word-wrap;
+    // 1.25 against Segoe UI's natural 1.34
+    line-height-factor: 0.933;
+    vertical-alignment: center;
+}
+
+// The ghost × of a panel header ("Show workspace overview").
+component CloseButton {
+    callback clicked();
+    width: 26px;
+    height: 26px;
+    Button {
+        icon: Icons.x;
+        icon-size: 14px;
+        icon-only: true;
+        kind: ButtonKind.ghost;
+        size: ButtonSize.small;
+        tooltip: "Show workspace overview";
+        label: "Show workspace overview";
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A plain .hint line (12px / 1.5, secondary).
+component HintLine inherits Text {
+    font-size: 12px;
+    color: Theme.text-secondary;
+    height: 12px * 1.5;
+    vertical-alignment: center;
+}
+
+// <input className="input title-input">: 30 px, Segoe UI Variable Display 16px / 650.
+component TitleInput {
+    in-out property <string> text <=> input.text;
+    in property <string> placeholder;
+    out property <bool> has-focus: input.has-focus;
+    callback key-pressed(KeyEvent) -> EventResult;
+    public function unfocus() {
+        input.clear-focus();
+    }
+    height: 30px;
+    forward-focus: input;
+    FocusRing {
+        width: root.width;
+        height: root.height;
+        shown: input.has-focus;
+        radius: Theme.r-md;
+    }
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: input.has-focus ? Theme.accent : ta.has-hover ? Theme.input-hover-border : Theme.border-strong;
+        background: Theme.bg-surface;
+        animate border-color { duration: Theme.dur-fast; easing: Ease.out; }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
+        }
+    }
+    Rectangle {
+        x: 11px;
+        width: root.width - 22px;
+        clip: true;
+        Text {
+            width: 100%;
+            height: 100%;
+            vertical-alignment: center;
+            text: root.text == "" && input.preedit-text == "" ? root.placeholder : "";
+            font-family: Theme.font-display;
+            font-size: 16px;
+            font-weight: 650;
+            color: Theme.text-muted;
+            opacity: 0.85;
+            overflow: elide;
+        }
+        input := TextInput {
+            property <length> computed-x;
+            x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.computed-x));
+            width: max(parent.width - self.text-cursor-width, self.preferred-width);
+            height: 100%;
+            vertical-alignment: center;
+            single-line: true;
+            font-family: Theme.font-display;
+            font-size: 16px;
+            font-weight: 650;
+            color: Theme.text;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.text;
+            cursor-position-changed(pos) => {
+                if pos.x + self.computed-x < 0 {
+                    self.computed-x = -pos.x;
+                } else if pos.x + self.computed-x > parent.width - self.text-cursor-width {
+                    self.computed-x = parent.width - pos.x - self.text-cursor-width;
+                }
+            }
+            key-pressed(e) => {
+                root.key-pressed(e)
+            }
+        }
+    }
+}
+
+// EditableTitle({ project, onRename }): the title with a pencil (shown on hover) to rename it
+// in place. Enter or leaving the field saves; Escape cancels.
+component EditableTitle {
+    in property <ProjectEntry> project;
+    callback rename(string);
+    property <bool> editing;
+    property <bool> cancelled;
+    property <string> value;
+    // key={project.path}: another project starts out of editing
+    property <string> path: root.project.path;
+    changed path => {
+        root.editing = false;
+    }
+    function commit() {
+        if root.editing {
+            root.editing = false;
+            if !root.cancelled {
+                root.rename(root.value);
+            }
+        }
+    }
+    min-height: root.editing ? 30px : max(28px, title.preferred-height);
+    preferred-height: self.min-height;
+    if root.editing: TitleInput {
+        width: root.width;
+        y: 0;
+        text <=> root.value;
+        placeholder: root.project.meta.has-remote ? root.project.meta.remote.owner + "/" + root.project.meta.remote.repo : root.project.folder;
+        init => {
+            self.focus();
+        }
+        property <bool> focused: self.has-focus;
+        changed focused => {
+            if !self.focused {
+                root.commit();
+            }
+        }
+        key-pressed(e) => {
+            if e.text == Key.Return {
+                self.unfocus();
+                return accept;
+            }
+            if e.text == Key.Escape {
+                root.cancelled = true;
+                self.unfocus();
+                return accept;
+            }
+            reject
+        }
+    }
+    // .title-row: the h2 and the pencil, min-height 28
+    row-ta := TouchArea {
+        visible: !root.editing;
+        HorizontalLayout {
+            spacing: 6px;
+            alignment: start;
+            title := Title {
+                text: root.project.title;
+                horizontal-stretch: 0;
+                max-width: self.preferred-width;
+                min-width: 0;
+            }
+            if root.project.managed: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    // opacity 0 until the row is hovered (or the button has keyboard focus)
+                    width: 26px;
+                    height: 26px;
+                    opacity: row-ta.has-hover || pencil.has-focus ? 1 : 0;
+                    pencil := Button {
+                        icon: Icons.pencil;
+                        icon-size: 13px;
+                        icon-only: true;
+                        kind: ButtonKind.ghost;
+                        size: ButtonSize.small;
+                        tooltip: "Rename. Only the name shown in Hangar changes; the folder stays the same.";
+                        label: "Rename";
+                        clicked => {
+                            root.cancelled = false;
+                            root.value = root.project.meta.name;
+                            root.editing = true;
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+    }
+}
+
+// common.tsx CategoryPicker: a chip per category (on = the project has it), or a hint with a
+// "Create one" link when the workspace has none.
+component CategoryPicker inherits VerticalLayout {
+    in property <[CatToggle]> cats;
+    callback toggle(string);
+    callback manage();
+    if root.cats.length == 0: HorizontalLayout {
+        alignment: start;
+        Text {
+            text: "No categories yet. ";
+            font-size: 12px;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+        }
+        TextLink {
+            text: "Create one";
+            clicked => {
+                root.manage();
+            }
+        }
+    }
+    if root.cats.length > 0: FlexboxLayout {
+        spacing: 6px;
+        for c in root.cats: CategoryToggle {
+            name: c.name;
+            color: c.color;
+            on: c.on;
+            clicked => {
+                root.toggle(c.id);
+            }
+        }
+    }
+}
+
+// One "name: url" remote (mono). As in CSS, the URL goes to the next line when the pair doesn't
+// fit, and breaks anywhere there (overflow-wrap: anywhere).
+component RemoteLine inherits VerticalLayout {
+    in property <string> name;
+    in property <string> url;
+    // the value column: the panel (364 / 300) less its paddings, the card and the key
+    in property <length> avail;
+    property <bool> fits: one.preferred-width <= root.avail;
+    // the measuring text takes no room (its width would become the layout's minimum)
+    Rectangle {
+        height: 0;
+        min-width: 0;
+        preferred-width: 0;
+        one := Text {
+            width: 0;
+            height: 0;
+            visible: false;
+            text: root.name + ": " + root.url;
+            font-family: Theme.mono;
+            font-size: 12px;
+        }
+    }
+    if root.fits: KvText {
+        text: one.text;
+        font-family: Theme.mono;
+        font-size: 12px;
+    }
+    if !root.fits: KvText {
+        text: root.name + ":";
+        font-family: Theme.mono;
+        font-size: 12px;
+        wrap: no-wrap;
+    }
+    if !root.fits: KvText {
+        text: root.url;
+        font-family: Theme.mono;
+        font-size: 12px;
+    }
+}
+
+// GitInfo({ isGit, status }): the status card, or why there is none.
+component GitInfo {
+    in property <bool> narrow;
+    in property <bool> is-git;
+    in property <StatusState> state;
+    in property <GitStatus> status;
+    in property <string> commit-ago;
+    property <int> n: root.status.staged + root.status.modified + root.status.untracked + root.status.conflicted;
+    property <string> plus: root.status.unpushed-capped ? "+" : "";
+    property <string> ab: "↑" + max(0, root.status.ahead) + " ↓" + max(0, root.status.behind);
+    VerticalLayout {
+        alignment: start;
+        if !root.is-git: HintLine {
+            text: "Not a git repository.";
+        }
+        if root.is-git && root.state == StatusState.loading: SpinHint {
+            text: "Reading repo…";
+        }
+        if root.is-git && root.state == StatusState.failed: Callout {
+            tone: "danger";
+            text: "Couldn't read this repo. It may be damaged or locked.";
+        }
+        // .dsec-card
+        if root.is-git && root.state == StatusState.ok: Rectangle {
+            min-height: card.min-height;
+            preferred-height: card.preferred-height;
+            CardBg {
+                width: parent.width;
+                height: parent.height;
+            }
+            card := VerticalLayout {
+                padding: 13px;
+                // .git-summary: wrap, gap 6, margin-bottom 12, padding-bottom 10, border-bottom
+                FlexboxLayout {
+                    spacing: 6px;
+                    // .pill.branch-pill (max-width: 100% here)
+                    bp-box := Rectangle {
+                        min-width: 52px;
+                        preferred-width: bp.preferred-width;
+                        height: 21px;
+                        Rectangle {
+                            border-radius: self.height / 2;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            background: Theme.bg-surface;
+                        }
+                        bp := HorizontalLayout {
+                            padding-left: 8px;
+                            padding-right: 8px;
+                            spacing: 4px;
+                            VerticalLayout {
+                                alignment: center;
+                                Icon {
+                                    source: Icons.git-branch;
+                                    size: 11px;
+                                    tint: Theme.text-secondary;
+                                }
+                            }
+                            Text {
+                                text: root.status.branch != "" ? root.status.branch : root.status.detached ? "detached HEAD" : "—";
+                                font-family: Theme.mono;
+                                font-size: 10.5px;
+                                font-weight: Theme.medium;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                        bp-ta := TouchArea { }
+                        TipTrigger {
+                            text: root.status.branch != "" ? root.status.branch : "Detached HEAD";
+                            hovered: bp-ta.has-hover;
+                            origin: bp-box.absolute-position;
+                            owner-width: bp-box.width;
+                            owner-height: bp-box.height;
+                        }
+                    }
+                    if root.status.unborn: Pill {
+                        text: "No commits yet";
+                    }
+                    if root.status.conflicted > 0: Pill {
+                        text: root.status.conflicted + " conflicted";
+                        tone: "danger";
+                    }
+                    if root.n > 0: Pill {
+                        text: root.n + " changed";
+                        tone: "warn";
+                        dot: true;
+                    }
+                    if root.n == 0 && !root.status.unborn: Pill {
+                        text: "Clean";
+                        tone: "ok";
+                        dot: true;
+                    }
+                    if root.status.upstream != "" && (root.status.ahead > 0 || root.status.behind > 0): Pill {
+                        text: root.ab;
+                        tone: "accent";
+                    }
+                }
+                Rectangle {
+                    height: 10px;
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border-subtle;
+                }
+                Rectangle {
+                    height: 12px;
+                }
+                // .kv: row-gap 7
+                VerticalLayout {
+                    spacing: 7px;
+                    // Upstream: mono name, then "· ↑a ↓b" (nowrap)
+                    if root.status.upstream == "": KvLine {
+                        key: "Upstream";
+                        value: "none";
+                        muted: true;
+                    }
+                    if root.status.upstream != "": HorizontalLayout {
+                        spacing: 10px;
+                        KvKey {
+                            text: "Upstream";
+                        }
+                        FlexboxLayout {
+                            horizontal-stretch: 1;
+                            spacing-horizontal: 3.5px;
+                            KvText {
+                                text: root.status.upstream;
+                                font-family: Theme.mono;
+                                font-size: 12px;
+                            }
+                            KvText {
+                                text: "· " + root.ab;
+                                color: Theme.text-muted;
+                                wrap: no-wrap;
+                            }
+                        }
+                    }
+                    // Changes: "N staged · N modified · N untracked" (each nowrap)
+                    if root.n == 0: KvLine {
+                        key: "Changes";
+                        value: "none";
+                        muted: true;
+                    }
+                    if root.n > 0: HorizontalLayout {
+                        spacing: 10px;
+                        KvKey {
+                            text: "Changes";
+                        }
+                        FlexboxLayout {
+                            horizontal-stretch: 1;
+                            spacing-horizontal: 3.5px;
+                            KvText {
+                                text: root.status.staged + " staged ·";
+                                wrap: no-wrap;
+                            }
+                            KvText {
+                                text: root.status.modified + " modified ·";
+                                wrap: no-wrap;
+                            }
+                            KvText {
+                                text: root.status.untracked + " untracked";
+                                wrap: no-wrap;
+                            }
+                            if root.status.conflicted > 0: KvText {
+                                text: "· " + root.status.conflicted + " conflicted";
+                                color: Theme.danger;
+                                wrap: no-wrap;
+                            }
+                        }
+                    }
+                    KvLine {
+                        key: "Unpushed";
+                        value: root.status.unpushed == 0 ? "none" : root.status.unpushed + root.plus + (root.status.unpushed == 1 ? " commit" : " commits") + " not on any remote";
+                        muted: root.status.unpushed == 0;
+                        words: true;
+                    }
+                    // Last commit: the summary, then "· author · when" (faint)
+                    if !root.status.has-last-commit: KvLine {
+                        key: "Last commit";
+                        value: "—";
+                        muted: true;
+                    }
+                    if root.status.has-last-commit: HorizontalLayout {
+                        spacing: 10px;
+                        KvKey {
+                            text: "Last commit";
+                        }
+                        // the summary, then "· author · when" (faint) continuing on its line
+                        StyledText {
+                            horizontal-stretch: 1;
+                            default-font-family: Theme.font-sans;
+                            default-font-size: 12.5px;
+                            default-color: Theme.text;
+                            text: Theme.dark
+                                ? @markdown("\{root.status.last-commit.summary} <font color=\"#828fa6\">· \{root.status.last-commit.author} · \{root.commit-ago}</font>")
+                                : @markdown("\{root.status.last-commit.summary} <font color=\"#5d6a7e\">· \{root.status.last-commit.author} · \{root.commit-ago}</font>");
+                        }
+                    }
+                    // Remotes: "name: url" per line (mono)
+                    if root.status.remotes.length == 0: KvLine {
+                        key: "Remotes";
+                        value: "none";
+                        muted: true;
+                    }
+                    if root.status.remotes.length > 0: HorizontalLayout {
+                        spacing: 10px;
+                        KvKey {
+                            text: "Remotes";
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            for r in root.status.remotes: RemoteLine {
+                                avail: (root.narrow ? 300px : 364px) - 153px;
+                                name: r.name;
+                                url: r.url;
+                            }
+                        }
+                    }
+                    if root.status.worktrees > 0: KvLine {
+                        key: "Worktrees";
+                        value: root.status.worktrees;
+                    }
+                }
+            }
+        }
+        if root.is-git && root.state == StatusState.ok && root.status.unpushed > 0 && root.status.remotes.length == 0: VerticalLayout {
+            padding-top: 10px;
+            Callout {
+                tone: "warn";
+                icon: Icons.info;
+                text: "This repo has no remote, so its commits exist only on this computer.";
+            }
+        }
+    }
+}
+
+// GitSection({ path, owner, isGit, status, actions, children }): "Git" with Fetch and Pull,
+// the repo's details and the shallow-clone callout. SubmoduleDetail's child (the detached
+// callout with "Put on its branch") is `sub-detached` here.
+component GitSection {
+    in property <bool> narrow;
+    in property <string> path;
+    in property <string> owner;
+    in property <bool> is-git;
+    in property <StatusState> state;
+    in property <GitStatus> status;
+    in property <string> commit-ago;
+    // Actions.busyOf(path)
+    in property <string> busy;
+    in property <length> gap: 18px;
+    // SubmoduleDetail: the submodule is on a commit, not a branch
+    in property <bool> sub-detached;
+    property <string> blocker: Labels.pull-blocker(root.state, root.status);
+    property <int> behind: max(0, root.status.behind);
+    property <bool> ok: root.is-git && root.state == StatusState.ok;
+    VerticalLayout {
+        padding-top: root.gap;
+        alignment: start;
+        // .dsec-head: space-between, min-height 27, margin-bottom 8
+        HorizontalLayout {
+            min-height: 27px;
+            padding-bottom: 8px;
+            spacing: 8px;
+            SecTitle {
+                text: "GIT";
+                horizontal-stretch: 1;
+            }
+            if root.ok && root.status.remotes.length > 0: HorizontalLayout {
+                spacing: 6px;
+                Button {
+                    text: "Fetch";
+                    icon: Icons.cloud-download;
+                    size: ButtonSize.small;
+                    busy: root.busy == "fetch";
+                    enabled: root.busy == "";
+                    tooltip: "Download new commits from the remote. Your files and branches don't change.";
+                    clicked => {
+                        WorkspaceApi.fetch(root.path, root.owner);
+                    }
+                }
+                Button {
+                    text: root.behind > 0 ? "Pull " + root.behind : "Pull";
+                    icon: Icons.arrow-down-to-line;
+                    size: ButtonSize.small;
+                    kind: root.behind > 0 && root.blocker == "" ? ButtonKind.primary : ButtonKind.default;
+                    busy: root.busy == "pull";
+                    enabled: root.busy == "" && root.blocker == "";
+                    tooltip: root.blocker != "" ? root.blocker : "Fetch, then fast-forward " + root.status.branch + " to " + root.status.upstream + ". Never merges, never overwrites local changes.";
+                    clicked => {
+                        WorkspaceApi.pull(root.path, root.owner);
+                    }
+                }
+            }
+        }
+        GitInfo {
+            narrow: root.narrow;
+            is-git: root.is-git;
+            state: root.state;
+            status: root.status;
+            commit-ago: root.commit-ago;
+        }
+        if root.ok && (root.status.shallow || root.status.single-branch): VerticalLayout {
+            padding-top: 10px;
+            Callout {
+                icon: Icons.info;
+                text: root.status.shallow && root.status.single-branch ? "Cloned with the latest commit only: older history and other branches aren't downloaded."
+                    : root.status.shallow ? "Only recent history is downloaded." : "Only one branch is downloaded.";
+                HorizontalLayout {
+                    alignment: start;
+                    padding-top: 2px + 12.5px * Theme.half-leading-150;
+                    Button {
+                        text: root.busy == "history" ? "Downloading…" : "Download full history";
+                        icon: Icons.cloud-download;
+                        size: ButtonSize.small;
+                        busy: root.busy == "history";
+                        enabled: root.busy == "";
+                        clicked => {
+                            WorkspaceApi.full-history(root.path, root.owner);
+                        }
+                    }
+                }
+            }
+        }
+        if root.sub-detached: VerticalLayout {
+            padding-top: 10px;
+            Callout {
+                icon: Icons.info;
+                text: "Detached HEAD: you're on a commit, not a branch. Put it on its branch (usually main) to commit and push from here.";
+                HorizontalLayout {
+                    alignment: start;
+                    padding-top: 2px + 12.5px * Theme.half-leading-150;
+                    Button {
+                        text: "Put on its branch";
+                        icon: Icons.git-branch;
+                        size: ButtonSize.small;
+                        kind: ButtonKind.primary;
+                        clicked => {
+                            WorkspaceApi.attach-subs(root.owner, root.path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// .sub-item: a submodule in the parent's panel.
+component SubButton {
+    in property <SubItem> item;
+    callback clicked();
+    property <bool> hovered: ta.has-hover;
+    height: 12px * 1.45 + 18px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.item.path;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: root.hovered ? Theme.border-strong : Theme.border;
+        background: root.hovered ? Theme.bg-hover : Theme.bg-surface;
+        animate background, border-color { duration: Theme.dur-fast; }
+    }
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        spacing: 8px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.folder-git-2;
+                size: 15px;
+                tint: Theme.text-muted;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 0;
+            text: root.item.path;
+            font-family: Theme.mono;
+            font-size: 12px;
+            font-weight: 600;
+            color: Theme.text;
+            overflow: elide;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 0;
+            text: root.item.summary;
+            font-size: 12px;
+            color: root.item.dirty ? Theme.warn : Theme.text-secondary;
+            vertical-alignment: center;
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.chevron-right;
+                size: 13px;
+                tint: Theme.text-muted;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A .kv grid in a .dsec-card of plain rows (About, Pinned commit): up to five key / value
+// pairs ("" key = no row), mono where asked.
+component KvCard {
+    in property <string> k1;
+    in property <string> v1;
+    in property <bool> m1;
+    in property <string> k2;
+    in property <string> v2;
+    in property <bool> m2;
+    in property <string> k3;
+    in property <string> v3;
+    in property <bool> m3;
+    in property <string> k4;
+    in property <string> v4;
+    in property <bool> m4;
+    in property <string> k5;
+    in property <string> v5;
+    in property <bool> m5;
+    min-height: card.min-height;
+    preferred-height: card.preferred-height;
+    CardBg {
+        width: parent.width;
+        height: parent.height;
+    }
+    card := VerticalLayout {
+        padding: 13px;
+        spacing: 7px;
+        if root.k1 != "": KvLine {
+            key: root.k1;
+            value: root.v1;
+            mono: root.m1;
+        }
+        if root.k2 != "": KvLine {
+            key: root.k2;
+            value: root.v2;
+            mono: root.m2;
+        }
+        if root.k3 != "": KvLine {
+            key: root.k3;
+            value: root.v3;
+            mono: root.m3;
+        }
+        if root.k4 != "": KvLine {
+            key: root.k4;
+            value: root.v4;
+            mono: root.m4;
+        }
+        if root.k5 != "": KvLine {
+            key: root.k5;
+            value: root.v5;
+            mono: root.m5;
+        }
+    }
+}
+
+// The section's bottom rule of .detail-header (border-bottom) after padding-bottom 14 / 10.
+component HeaderRule {
+    in property <bool> compact;
+    height: (root.compact ? 10px : 14px) + 1px;
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+// DetailPanel({ project, status, subs, categories, env, actions, onClose }). `project` and
+// `status` are in `item`, the rest of what it shows in `view`; `actions` are WorkspaceApi's.
+export component DetailPanel {
+    in property <ListRow> item;
+    in property <DetailView> view;
+    // the window is 1140 px or narrower / 640 px or lower
+    in property <bool> narrow;
+    in property <bool> compact;
+    callback close();
+    property <ProjectEntry> p: root.item.project;
+    // .dsec stays 18 px in a short window: workspace.css's @media (max-height: 640px) rule for
+    // .dsec / .detail-header comes before their base rules, which win the cascade
+    property <length> gap: 18px;
+    property <bool> archived: root.p.section == Section.archive;
+    property <bool> from-reference: root.p.meta.has-archived-from && root.p.meta.archived-from == Section.reference;
+    VerticalLayout {
+        alignment: start;
+        // ---- .detail-header ----
+        // .row (align flex-start, gap 6): the title column and the ×
+        HorizontalLayout {
+            spacing: 6px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: start;
+                EditableTitle {
+                    project: root.p;
+                    rename(name) => {
+                        WorkspaceApi.rename(root.p.path, name);
+                    }
+                }
+                // .title-sub: margin-top 2, 12px secondary
+                if root.p.subtitle != "": VerticalLayout {
+                    padding-top: 2px;
+                    Text {
+                        text: root.p.subtitle;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.lh-145;
+                        min-height: 12px * 1.45;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                CloseButton {
+                    clicked => {
+                        root.close();
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 8px;
+        }
+        PathBar {
+            text: root.view.short-path;
+            tooltip: root.p.path + "\nClick to copy";
+            clicked => {
+                WorkspaceApi.copy-path(root.p.path);
+            }
+        }
+        Rectangle {
+            height: 10px;
+        }
+        FlexboxLayout {
+            spacing: 5px;
+            Pill {
+                text: Labels.section(root.p.section);
+                tone: Labels.section-tone(root.p.section);
+            }
+            if root.archived && root.p.meta.has-archived-from: Pill {
+                text: "from " + Labels.section(root.p.meta.archived-from);
+            }
+            if root.p.has-meta: Pill {
+                text: Labels.source(root.p.meta.source-kind);
+            }
+            if !root.p.managed: Pill {
+                text: "Not managed";
+                tone: "warn";
+            }
+        }
+        HeaderRule {
+            compact: false;
+        }
+
+        if !root.p.managed: VerticalLayout {
+            padding-top: 12px;
+            Callout {
+                icon: Icons.info;
+                text: "This folder has no Hangar metadata yet (it was probably put here by hand). Adopt it to give it categories.";
+                HorizontalLayout {
+                    alignment: start;
+                    padding-top: 2px + 12.5px * Theme.half-leading-150;
+                    Button {
+                        text: "Adopt";
+                        icon: Icons.circle-check;
+                        size: ButtonSize.small;
+                        kind: ButtonKind.primary;
+                        clicked => {
+                            WorkspaceApi.adopt(root.p.path);
+                        }
+                    }
+                }
+            }
+        }
+
+        SecHead {
+            text: "OPEN";
+            gap: root.gap;
+        }
+        OpenButtons {
+            path: root.p.path;
+            has-remote: root.p.meta.has-remote;
+            remote-host: root.p.meta.remote.host;
+            remote-url: root.p.meta.remote.url;
+            has-code: WorkspaceApi.has-vscode;
+            has-term: WorkspaceApi.has-terminal;
+            narrow: root.narrow;
+            open(kind, path) => {
+                WorkspaceApi.open(kind, path);
+            }
+            open-url(url) => {
+                WorkspaceApi.open-url(url);
+            }
+        }
+
+        if root.p.has-meta: SecHead {
+            text: "CATEGORIES";
+            gap: root.gap;
+        }
+        if root.p.has-meta: CategoryPicker {
+            cats: root.view.cats;
+            toggle(id) => {
+                WorkspaceApi.toggle-category(root.p.path, id);
+            }
+            manage => {
+                WorkspaceApi.manage-categories();
+            }
+        }
+
+        GitSection {
+            narrow: root.narrow;
+            path: root.p.path;
+            owner: root.p.path;
+            is-git: root.p.is-git;
+            state: root.item.status-state;
+            status: root.item.status;
+            commit-ago: root.item.commit-ago;
+            busy: root.item.busy;
+            gap: root.gap;
+        }
+        if root.p.is-git && root.item.status-state == StatusState.ok && !root.item.status.unborn: BranchesSection {
+            path: root.p.path;
+            owner: root.p.path;
+            status-state: root.item.status-state;
+            status: root.item.status;
+            gap: root.gap;
+        }
+
+        if root.item.status-state == StatusState.ok && root.item.status.submodules > 0: VerticalLayout {
+            padding-top: root.gap;
+            alignment: start;
+            // h3.row: "Submodules" and the count (faint), gap 8
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                SecTitle {
+                    text: "SUBMODULES";
+                }
+                SecTitle {
+                    text: root.item.status.submodules;
+                }
+            }
+            Rectangle {
+                height: 8px;
+            }
+            if root.view.has-sub-issues: VerticalLayout {
+                padding-bottom: 8px;
+                Callout {
+                    tone: "warn";
+                    icon: Icons.info;
+                    text: "Some submodules have work that isn't committed or pushed. It doesn't show in the parent repo's own status.";
+                }
+            }
+            if root.view.subs-state == StatusState.loading: SpinHint {
+                text: "Reading submodules…";
+            }
+            if root.view.subs-state == StatusState.failed: HintLine {
+                text: "Couldn't read the submodules.";
+            }
+            if root.view.subs-state == StatusState.ok: VerticalLayout {
+                spacing: 5px;
+                for s in root.view.subs: SubButton {
+                    item: s;
+                    clicked => {
+                        WorkspaceApi.select(s.key);
+                    }
+                }
+            }
+            if root.view.any-detached: HorizontalLayout {
+                padding-top: 8px;
+                alignment: start;
+                Button {
+                    text: "Put detached submodules on their branch";
+                    icon: Icons.git-branch;
+                    size: ButtonSize.small;
+                    tooltip: "Moves each detached submodule onto its branch (usually main). No files change.";
+                    clicked => {
+                        WorkspaceApi.attach-subs(root.p.path, "");
+                    }
+                }
+            }
+        }
+
+        SecHead {
+            text: "MOVE";
+            gap: root.gap;
+        }
+        // .actions: wrap, gap 8
+        FlexboxLayout {
+            spacing: 8px;
+            Button {
+                text: root.archived ? "Unarchive" : root.p.section == Section.projects ? "To Reference" : "To Projects";
+                icon: root.archived ? Icons.undo-2 : root.p.section == Section.projects ? Icons.book-open : Icons.briefcase;
+                icon-size: 15px;
+                clicked => {
+                    if root.archived {
+                        WorkspaceApi.unarchive(root.p.path);
+                    } else {
+                        WorkspaceApi.move(root.p.path, root.p.section == Section.projects ? Section.reference : Section.projects);
+                    }
+                }
+            }
+            Button {
+                text: root.archived ? (root.from-reference ? "To Projects" : "To Reference") : "Archive";
+                icon: root.archived ? (root.from-reference ? Icons.briefcase : Icons.book-open) : Icons.archive;
+                icon-size: 15px;
+                clicked => {
+                    if root.archived {
+                        WorkspaceApi.move(root.p.path, root.from-reference ? Section.projects : Section.reference);
+                    } else {
+                        WorkspaceApi.move(root.p.path, Section.archive);
+                    }
+                }
+            }
+        }
+
+        if root.p.has-meta: SecHead {
+            text: "ABOUT";
+            gap: root.gap;
+        }
+        if root.p.has-meta: KvCard {
+            k1: "Folder";
+            v1: root.p.folder;
+            m1: true;
+            k2: "Added";
+            v2: root.view.added;
+            k3: root.p.meta.imported-from != "" ? "Imported from" : "";
+            v3: root.p.meta.imported-from;
+            m3: true;
+            k4: root.view.archived != "" ? "Archived" : "";
+            v4: root.view.archived;
+            k5: "Hangar ID";
+            v5: root.view.id8;
+            m5: true;
+        }
+    }
+}
+
+// SubmoduleDetail({ parent, sm, env, actions, onClose }): `item.project` is the parent,
+// `item.sub` the submodule.
+export component SubmoduleDetail {
+    in property <ListRow> item;
+    in property <DetailView> view;
+    in property <bool> narrow;
+    in property <bool> compact;
+    callback close();
+    property <SubmoduleInfo> sm: root.item.sub;
+    // .dsec stays 18 px in a short window: workspace.css's @media (max-height: 640px) rule for
+    // .dsec / .detail-header comes before their base rules, which win the cascade
+    property <length> gap: 18px;
+    VerticalLayout {
+        alignment: start;
+        // ---- .detail-header ----
+        // .row, margin-bottom 8: the parent link and the ×
+        HorizontalLayout {
+            padding-bottom: 8px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                PillLink {
+                    text: root.item.project.title;
+                    icon: Icons.arrow-left;
+                    tooltip: "Show the parent repo";
+                    clicked => {
+                        WorkspaceApi.select(root.item.project.path);
+                    }
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            CloseButton {
+                clicked => {
+                    root.close();
+                }
+            }
+        }
+        Title {
+            text: root.view.sub-name;
+        }
+        Rectangle {
+            height: 8px;
+        }
+        PathBar {
+            text: root.view.short-path;
+            tooltip: root.sm.abs-path + "\nClick to copy";
+            clicked => {
+                WorkspaceApi.copy-path(root.sm.abs-path);
+            }
+        }
+        Rectangle {
+            height: 10px;
+        }
+        FlexboxLayout {
+            spacing: 5px;
+            Pill {
+                text: "Submodule";
+            }
+            if root.sm.moved: Pill {
+                text: "moved";
+                tone: "violet";
+            }
+        }
+        HeaderRule {
+            compact: false;
+        }
+
+        if !root.sm.initialized: VerticalLayout {
+            padding-top: 12px;
+            Callout {
+                icon: Icons.info;
+                text: "This submodule isn't checked out, so its folder is empty. Clone the parent again with \"Also clone submodules\" ticked.";
+            }
+        }
+
+        SecHead {
+            text: "OPEN";
+            gap: root.gap;
+        }
+        OpenButtons {
+            path: root.sm.abs-path;
+            has-remote: root.sm.has-remote;
+            remote-host: root.sm.remote.host;
+            remote-url: root.view.sub-web-url;
+            has-code: WorkspaceApi.has-vscode;
+            has-term: WorkspaceApi.has-terminal;
+            narrow: root.narrow;
+            open(kind, path) => {
+                WorkspaceApi.open(kind, path);
+            }
+            open-url(url) => {
+                WorkspaceApi.open-url(url);
+            }
+        }
+
+        SecHead {
+            text: "PINNED COMMIT";
+            gap: root.gap;
+        }
+        KvCard {
+            k1: "Parent records";
+            v1: root.sm.recorded != "" ? root.sm.recorded : "—";
+            m1: true;
+            k2: "Checked out";
+            v2: root.sm.checked-out != "" ? root.sm.checked-out : "—";
+            m2: true;
+            k3: "URL";
+            v3: root.sm.url != "" ? root.sm.url : "—";
+            m3: true;
+        }
+        if root.sm.moved: VerticalLayout {
+            padding-top: 10px;
+            Callout {
+                tone: "warn";
+                icon: Icons.info;
+                text: "The checked-out commit differs from the one " + root.item.project.title + " records. Commit the submodule change in the parent repo to record it, or check out " + root.sm.recorded + " again.";
+            }
+        }
+
+        if root.sm.initialized: GitSection {
+            narrow: root.narrow;
+            path: root.sm.abs-path;
+            owner: root.item.project.path;
+            is-git: true;
+            state: root.sm.has-status ? StatusState.ok : StatusState.failed;
+            status: root.sm.status;
+            commit-ago: root.item.commit-ago;
+            busy: root.item.busy;
+            gap: root.gap;
+            sub-detached: root.sm.has-status && root.sm.status.detached;
+        }
+        if root.sm.initialized && root.sm.has-status && !root.sm.status.unborn: BranchesSection {
+            path: root.sm.abs-path;
+            owner: root.item.project.path;
+            status-state: StatusState.ok;
+            status: root.sm.status;
+            gap: root.gap;
+        }
+    }
+}
+
+// button.stat: a count tile with its coloured bar; lifts 1 px on hover.
+component Stat {
+    in property <int> n;
+    in property <string> label;
+    in property <color> accent;
+    in property <bool> enabled: true;
+    callback clicked();
+    property <bool> hovered: ta.has-hover;
+    property <bool> pressed: ta.pressed && root.enabled;
+    property <length> lift: root.hovered && !root.pressed ? -1px : 0;
+    animate lift { duration: Theme.motion ? 100ms : 0ms; easing: Ease.out; }
+    // padding 12 13 12 16; .n 22px / 1.1, .l 11.5px (margin-top 3)
+    height: 2px + 24px + 22px * 1.1 + 3px + 11.5px * 1.45;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        y: root.lift;
+        // disabled: opacity .72
+        opacity: root.enabled ? 1 : 0.72;
+        Shadow {
+            width: parent.width;
+            height: parent.height;
+            radius: Theme.r-lg;
+            fill: Theme.bg-surface;
+            elevation: root.hovered ? Theme.shadow-sm : Theme.shadow-xs;
+        }
+        Rectangle {
+            border-radius: Theme.r-lg;
+            border-width: 1px;
+            border-color: root.hovered ? Theme.border-strong : Theme.border;
+            background: Theme.bg-surface;
+            animate border-color { duration: Theme.dur-fast; }
+        }
+        // ::before: left 5, top 10, bottom 10, 3 px
+        Rectangle {
+            x: 5px;
+            y: 10px;
+            width: 3px;
+            height: parent.height - 20px;
+            border-radius: 1.5px;
+            background: root.accent;
+        }
+        VerticalLayout {
+            padding-left: 17px;
+            padding-right: 14px;
+            padding-top: 13px;
+            padding-bottom: 13px;
+            Text {
+                height: 22px * 1.1;
+                text: root.n;
+                font-family: Theme.font-display;
+                font-size: 22px;
+                font-weight: 700;
+                letter-spacing: -0.44px;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                height: 3px;
+            }
+            Text {
+                height: 11.5px * 1.45;
+                text: root.label;
+                font-size: 11.5px;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+}
+
+// .attention button: a project that has work to commit or push.
+component AttentionButton {
+    in property <AttentionRow> item;
+    callback clicked();
+    property <bool> hovered: ta.has-hover;
+    property <length> shift: root.hovered ? 2px : 0;
+    animate shift { duration: Theme.d90; }
+    // padding 8 10; name 12.5px / 1.45 + meta 11px / 1.45 (margin-top 1)
+    height: 18px + 12.5px * 1.45 + 1px + 11px * 1.45;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.item.title;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        x: root.shift;
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: root.hovered ? Theme.border-strong : Theme.border;
+        background: root.hovered ? Theme.bg-hover : Theme.bg-surface;
+        animate background, border-color { duration: Theme.dur-fast; }
+        HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 11px;
+            spacing: 9px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.folder-git-2;
+                    size: 15px;
+                    tint: Theme.accent;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Text {
+                    height: 12.5px * 1.45;
+                    text: root.item.title;
+                    font-size: 12.5px;
+                    font-weight: Theme.medium;
+                    color: Theme.text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    height: 1px;
+                }
+                Text {
+                    height: 11px * 1.45;
+                    text: root.item.meta;
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.chevron-right;
+                    size: 13px;
+                    tint: Theme.text-muted;
+                }
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// One "<kbd>Ctrl+F</kbd> Search" of the .kbd-bar.
+component KbdItem {
+    in property <string> key;
+    in property <string> text;
+    min-width: row.preferred-width;
+    preferred-width: row.preferred-width;
+    height: 11.5px * 1.45;
+    row := HorizontalLayout {
+        spacing: 3.2px;
+        if root.key != "": VerticalLayout {
+            alignment: center;
+            Kbd {
+                text: root.key;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 11.5px;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// border: 1px dashed var(--border-strong), radius 8: dashes along the straight edges (3 px
+// on, 3 px off, spread to end on a dash) and quarter arcs in the corners.
+component DashedBorder {
+    in property <color> color: Theme.border-strong;
+    property <length> r: Theme.r-md;
+    property <length> run-x: root.width - 2 * root.r;
+    property <length> run-y: root.height - 2 * root.r;
+    property <int> nx: max(1, round((root.run-x / 1px + 3) / 6));
+    property <int> ny: max(1, round((root.run-y / 1px + 3) / 6));
+    property <length> px: root.nx > 1 ? (root.run-x - 3px) / (root.nx - 1) : 0;
+    property <length> py: root.ny > 1 ? (root.run-y - 3px) / (root.ny - 1) : 0;
+    for i in root.nx: Rectangle {
+        x: root.r + i * root.px;
+        y: 0;
+        width: 3px;
+        height: 1px;
+        background: root.color;
+    }
+    for i in root.nx: Rectangle {
+        x: root.r + i * root.px;
+        y: root.height - 1px;
+        width: 3px;
+        height: 1px;
+        background: root.color;
+    }
+    for i in root.ny: Rectangle {
+        x: 0;
+        y: root.r + i * root.py;
+        width: 1px;
+        height: 3px;
+        background: root.color;
+    }
+    for i in root.ny: Rectangle {
+        x: root.width - 1px;
+        y: root.r + i * root.py;
+        width: 1px;
+        height: 3px;
+        background: root.color;
+    }
+    // the corners: a ring clipped to each quarter
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: root.r;
+        height: root.r;
+        clip: true;
+        Rectangle {
+            width: 2 * root.r;
+            height: 2 * root.r;
+            border-radius: root.r;
+            border-width: 1px;
+            border-color: root.color;
+        }
+    }
+    Rectangle {
+        x: root.width - root.r;
+        y: 0;
+        width: root.r;
+        height: root.r;
+        clip: true;
+        Rectangle {
+            x: -root.r;
+            width: 2 * root.r;
+            height: 2 * root.r;
+            border-radius: root.r;
+            border-width: 1px;
+            border-color: root.color;
+        }
+    }
+    Rectangle {
+        x: 0;
+        y: root.height - root.r;
+        width: root.r;
+        height: root.r;
+        clip: true;
+        Rectangle {
+            y: -root.r;
+            width: 2 * root.r;
+            height: 2 * root.r;
+            border-radius: root.r;
+            border-width: 1px;
+            border-color: root.color;
+        }
+    }
+    Rectangle {
+        x: root.width - root.r;
+        y: root.height - root.r;
+        width: root.r;
+        height: root.r;
+        clip: true;
+        Rectangle {
+            x: -root.r;
+            y: -root.r;
+            width: 2 * root.r;
+            height: 2 * root.r;
+            border-radius: root.r;
+            border-width: 1px;
+            border-color: root.color;
+        }
+    }
+}
+
+// Summary({ ws, projects, statuses, subs, onSelect, onCopyPath, onNavigate }): the workspace
+// overview when nothing is selected. Counts are WorkspaceApi.counts; statuses and subs are
+// folded into `attention`; onNavigate is WorkspaceApi.set-view.
+export component Summary {
+    in property <WorkspaceView> ws;
+    in property <ViewCounts> counts;
+    in property <string> short-path;
+    in property <[AttentionRow]> attention;
+    in property <bool> loading;
+    in property <bool> compact;
+    callback select(string);
+    callback copy-path(string);
+    // .dsec stays 18 px in a short window: workspace.css's @media (max-height: 640px) rule for
+    // .dsec / .detail-header comes before their base rules, which win the cascade
+    property <length> gap: 18px;
+    VerticalLayout {
+        alignment: start;
+        // ---- .detail-header ----
+        Title {
+            text: root.ws.config.name;
+        }
+        Rectangle {
+            height: 8px;
+        }
+        PathBar {
+            text: root.short-path;
+            tooltip: root.ws.root + "\nClick to copy";
+            clicked => {
+                root.copy-path(root.ws.root);
+            }
+        }
+        HeaderRule {
+            compact: false;
+        }
+
+        SecHead {
+            text: "OVERVIEW";
+            gap: root.gap;
+        }
+        // .stat-grid: 2 columns, gap 8
+        GridLayout {
+            spacing: 8px;
+            Row {
+                Stat {
+                    n: root.counts.projects;
+                    label: "Projects";
+                    accent: Theme.sec-projects;
+                    clicked => {
+                        WorkspaceApi.set-view({ kind: ViewKind.section, section: Section.projects, category: "" });
+                    }
+                }
+                Stat {
+                    n: root.counts.reference;
+                    label: "Reference";
+                    accent: Theme.sec-reference;
+                    clicked => {
+                        WorkspaceApi.set-view({ kind: ViewKind.section, section: Section.reference, category: "" });
+                    }
+                }
+            }
+            Row {
+                Stat {
+                    n: root.counts.archive;
+                    label: "Archived";
+                    accent: Theme.text-muted;
+                    clicked => {
+                        WorkspaceApi.set-view({ kind: ViewKind.section, section: Section.archive, category: "" });
+                    }
+                }
+                Stat {
+                    n: root.counts.unmanaged;
+                    label: "Not managed";
+                    accent: Theme.warn;
+                    enabled: root.counts.unmanaged > 0;
+                    clicked => {
+                        WorkspaceApi.set-view({ kind: ViewKind.unmanaged, section: Section.projects, category: "" });
+                    }
+                }
+            }
+        }
+
+        // h3.row: "Needs attention" and a spinner while statuses come in
+        HorizontalLayout {
+            padding-top: root.gap;
+            padding-bottom: 8px;
+            spacing: 8px;
+            alignment: start;
+            SecTitle {
+                text: "NEEDS ATTENTION";
+            }
+            if root.loading: VerticalLayout {
+                alignment: center;
+                Spinner {
+                    size: 12px;
+                    tint: Theme.text-muted;
+                }
+            }
+        }
+        if root.attention.length == 0: Rectangle {
+            min-height: hint-col.min-height;
+            preferred-height: hint-col.preferred-height;
+            CardBg {
+                width: parent.width;
+                height: parent.height;
+            }
+            hint-col := VerticalLayout {
+                padding: 13px;
+                padding-top: 13px + 12px * Theme.half-leading-150;
+                padding-bottom: 13px + 12px * Theme.half-leading-150;
+                Text {
+                    text: root.loading ? "Checking repos…" : "Everything active is committed and pushed.";
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                    line-height-factor: Theme.lh-150;
+                }
+            }
+        }
+        if root.attention.length > 0: VerticalLayout {
+            spacing: 5px;
+            for a in root.attention: AttentionButton {
+                item: a;
+                clicked => {
+                    root.select(a.key);
+                }
+            }
+        }
+
+        // .kbd-bar: wrap, gap 8 12, padding 10 12, dashed border
+        Rectangle {
+            height: root.gap;
+        }
+        Rectangle {
+            min-height: kb.min-height;
+            preferred-height: kb.preferred-height;
+            DashedBorder {
+                width: parent.width;
+                height: parent.height;
+            }
+            kb := FlexboxLayout {
+                padding-left: 13px;
+                padding-right: 13px;
+                padding-top: 11px;
+                padding-bottom: 11px;
+                spacing-horizontal: 12px;
+                spacing-vertical: 8px;
+                KbdItem {
+                    key: "Ctrl+F";
+                    text: "Search";
+                }
+                KbdItem {
+                    key: "Ctrl+N";
+                    text: "Add";
+                }
+                KbdItem {
+                    key: "F5";
+                    text: "Refresh";
+                }
+                KbdItem {
+                    text: "Right-click for actions";
+                }
+            }
+        }
+    }
+}

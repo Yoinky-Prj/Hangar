@@ -1,0 +1,122 @@
+// A vertically scrolling area with the app's thin scrollbar (base.css ::-webkit-scrollbar):
+// an 8 px gutter, a 4 px pill thumb (2 px transparent border), at least 36 px long, no track
+// and no arrows. The thumb darkens on hover and while dragged (110 ms). The wheel scrolls
+// 100 px a notch like Chromium (Slint reports 60 px), eased over 120 ms.
+//
+//   ScrollArea {
+//       content-height: list.preferred-height;
+//       list := VerticalLayout { width: parent.inner-width; ... }
+//   }
+//
+// `inner-width` is the width left of the gutter (scrollbar-gutter: stable). Set `gutter-both`
+// for `scrollbar-gutter: stable both-edges` (the start screens), which keeps 8 px on the left
+// as well. Children are laid out by you; give them `width: parent.inner-width` (or less).
+import { Theme, Ease } from "../theme.slint";
+
+export component ScrollArea inherits Rectangle {
+    in property <length> content-height;
+    // scrollbar-gutter: stable both-edges (an 8 px empty gutter on the left too).
+    in property <bool> gutter-both;
+    // The scroll offset (0 = top, grows downward).
+    in-out property <length> scroll-y: 0;
+    out property <length> inner-width: root.width - (root.gutter-both ? 16px : 8px);
+    out property <length> inner-x: root.gutter-both ? 8px : 0;
+    // Up to a pixel of overflow (layouts round sizes to whole pixels) doesn't scroll: Chrome
+    // compares pixel-snapped heights, so it shows no scrollbar for it either.
+    out property <length> max-scroll: root.content-height - root.height > 1px ? root.content-height - root.height : 0px;
+    out property <bool> scrollable: root.max-scroll > 0;
+    // Gallery only: show the thumb hovered / dragged.
+    in property <bool> preview-hover;
+    in property <bool> preview-active;
+    callback scrolled(length);
+
+    // Scroll so that [top, top + h) is visible (e.g. keyboard selection in a list).
+    public function reveal(top: length, h: length) {
+        if top < root.scroll-y {
+            root.target = top;
+        } else if top + h > root.scroll-y + root.height {
+            root.target = min(root.max-scroll, top + h - root.height);
+        }
+        root.scroll-y = root.target;
+    }
+    public function scroll-to(y: length) {
+        root.target = clamp(y, 0, root.max-scroll);
+        root.scroll-y = root.target;
+    }
+
+    property <length> target: 0;
+    property <length> track: root.height - 4px;
+    property <length> thumb-h: max(36px, root.track * root.height / max(1px, root.content-height));
+    property <length> thumb-y: 2px + (root.max-scroll > 0 ? (root.track - root.thumb-h) * clamp(root.scroll-y, 0, root.max-scroll) / root.max-scroll : 0);
+    property <length> drag-start: 0;
+    property <bool> dragging;
+
+    // Keep the offset valid when the content or the area changes size.
+    changed max-scroll => {
+        if root.scroll-y > root.max-scroll {
+            root.scroll-y = root.max-scroll;
+            root.target = root.scroll-y;
+        }
+    }
+    changed scroll-y => {
+        root.scrolled(root.scroll-y);
+    }
+
+    clip: true;
+
+    wheel := TouchArea {
+        width: root.width;
+        height: root.height;
+        scroll-event(e) => {
+            if root.max-scroll <= 0 || e.delta-y == 0 {
+                return reject;
+            }
+            root.target = clamp(root.target - e.delta-y * 100 / 60, 0, root.max-scroll);
+            root.scroll-y = root.target;
+            accept
+        }
+        content := Rectangle {
+            y: -root.scroll-y;
+            width: root.width;
+            height: max(root.content-height, root.height);
+            animate y { duration: root.dragging ? 0ms : Theme.d120; easing: Ease.out; }
+            @children
+        }
+    }
+
+    if root.max-scroll > 0: Rectangle {
+        x: root.width - 8px;
+        width: 8px;
+        Rectangle {
+            x: 2px;
+            y: root.thumb-y;
+            width: 4px;
+            height: root.thumb-h;
+            border-radius: 2px;
+            background: root.dragging || root.preview-active ? Theme.scroll-thumb-active
+                : (bar-ta.has-hover && bar-ta.mouse-y >= root.thumb-y && bar-ta.mouse-y <= root.thumb-y + root.thumb-h) || root.preview-hover ? Theme.scroll-thumb-hover : Theme.scroll-thumb;
+            animate background { duration: Theme.dur-fast; }
+        }
+        bar-ta := TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down && e.button == PointerEventButton.left {
+                    if self.mouse-y < root.thumb-y || self.mouse-y > root.thumb-y + root.thumb-h {
+                        // A click on the track pages toward it (Chromium); centring is close.
+                        root.target = clamp((self.mouse-y - root.thumb-h / 2 - 2px) / max(1px, root.track - root.thumb-h) * root.max-scroll, 0, root.max-scroll);
+                        root.scroll-y = root.target;
+                    }
+                    root.drag-start = root.scroll-y;
+                    root.dragging = true;
+                } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                    root.dragging = false;
+                }
+            }
+            moved => {
+                if root.dragging {
+                    root.target = clamp(root.drag-start + (self.mouse-y - self.pressed-y) * root.max-scroll / max(1px, root.track - root.thumb-h), 0, root.max-scroll);
+                    root.scroll-y = root.target;
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,333 @@
+// SettingsDialog.tsx: a 780 px tall, flush modal with a section nav on the left
+// (.settings-nav) and the tab's pane on the right (.settings-pane).
+import { Theme, Icons, Icon, Pill, Modal, ModalBody, ScrollArea, Heading, Hint, Button, FocusState, FocusOutline, TipTrigger, Overlay } from "../../kit/kit.slint";
+import { AboutSlint } from "std-widgets.slint";
+import { App } from "../../shell/app.slint";
+import { AccountState, ProjectEntry, WorkspaceView } from "../../api/types.slint";
+import { StubNote } from "../../shell/stub.slint";
+import { SettingsApi } from "api.slint";
+import { GitHubTab } from "github-tab.slint";
+import { CategoriesTab } from "categories-tab.slint";
+import { EnvironmentTab } from "environment-tab.slint";
+import { WorkspaceTab } from "workspace-tab.slint";
+import { ColorPicker } from "color-picker.slint";
+
+// One .settings-nav button (role="tab"): 34 px, icon 15 px, 13px / 500 label; hover tints
+// it, .on is the selected tint and border with a 3 px accent bar. Children sit at the right
+// end (margin-left: auto): the badge, dot or pill.
+component NavItem {
+    in property <string> id;
+    in property <string> label;
+    in property <image> icon;
+    property <bool> on: SettingsApi.tab == root.id;
+    property <bool> hovered: ta.has-hover;
+    height: 34px;
+    accessible-role: AccessibleRole.tab;
+    accessible-label: root.label;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        SettingsApi.tab = root.id;
+    }
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: root.on ? Theme.selected-border : transparent;
+        background: root.on ? Theme.bg-selected : root.hovered ? Theme.bg-hover : transparent;
+        animate background, border-color { duration: Theme.dur-fast; }
+    }
+    // .on::before: left 3, top 7, bottom 7 inside the 1 px border
+    if root.on: Rectangle {
+        x: 4px;
+        y: 8px;
+        width: 3px;
+        height: root.height - 16px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    HorizontalLayout {
+        // padding 0 10px 0 13px inside the 1 px border
+        padding-left: 14px;
+        padding-right: 11px;
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                size: 15px;
+                tint: root.on ? Theme.accent : Theme.text-muted;
+            }
+        }
+        Text {
+            text: root.label;
+            font-size: 13px;
+            font-weight: root.on ? 600 : Theme.medium;
+            color: root.on || root.hovered ? Theme.text : Theme.text-secondary;
+            vertical-alignment: center;
+            animate color { duration: Theme.dur-fast; }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        @children
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: fs.has-focus && FocusState.keyboard;
+        radius: Theme.r-md;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return {
+                SettingsApi.tab = root.id;
+                return accept;
+            }
+            reject
+        }
+        key-released(e) => {
+            if e.text == Key.Space {
+                SettingsApi.tab = root.id;
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            SettingsApi.tab = root.id;
+        }
+    }
+}
+
+// .settings-nav-badge: the category count.
+component NavBadge inherits Text {
+    font-size: 11px;
+    color: Theme.text-muted;
+    vertical-alignment: center;
+}
+
+// .settings-nav-dot: signed in to GitHub.
+component NavDot {
+    in property <string> tooltip;
+    width: 7px;
+    Rectangle {
+        y: (root.height - 7px) / 2;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: Theme.ok;
+        ta := TouchArea { }
+        TipTrigger {
+            text: root.tooltip;
+            hovered: ta.has-hover;
+            origin: parent.absolute-position;
+            owner-width: 7px;
+            owner-height: 7px;
+            mouse-x: ta.mouse-x;
+        }
+    }
+}
+
+// .pill.ok.settings-nav-pill: "New" (an update waits): 18 px, 10px text.
+component NavPill {
+    in property <string> text;
+    in property <string> tooltip;
+    width: label.preferred-width + 14px;
+    Rectangle {
+        y: (root.height - 18px) / 2;
+        height: 18px;
+        border-radius: 9px;
+        border-width: 1px;
+        border-color: Theme.ok-border;
+        background: Theme.ok-soft;
+        label := Text {
+            text: root.text;
+            font-size: 10px;
+            font-weight: Theme.medium;
+            color: Theme.ok;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        ta := TouchArea { }
+        TipTrigger {
+            text: root.tooltip;
+            hovered: ta.has-hover;
+            origin: parent.absolute-position;
+            owner-width: parent.width;
+            owner-height: parent.height;
+            mouse-x: ta.mouse-x;
+        }
+    }
+}
+
+// AboutTab (Update.tsx): version, update check, release notes. Stub, plus the slot for the
+// Slint attribution: set SettingsApi.show-about-slint once the licence choice is made.
+component AboutTab {
+    VerticalLayout {
+        spacing: 12px;
+        alignment: start;
+        Heading {
+            text: "About";
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: "Hangar";
+                font-size: 15px;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Pill {
+                text: App.update.current != "" ? App.update.current : App.version;
+                mono: true;
+            }
+        }
+        StubNote {
+            name: "AboutTab";
+            source: "src/components/Update.tsx";
+        }
+        // ---- slot: Slint attribution (royalty-free licence) ----
+        if SettingsApi.show-about-slint: HorizontalLayout {
+            alignment: start;
+            AboutSlint { }
+        }
+    }
+}
+
+export component SettingsDialog inherits Modal {
+    title: "Settings";
+    dialog-width: 780px;
+    tall: true;
+    close => {
+        SettingsApi.close();
+    }
+    // @media (max-height: 600px)
+    property <bool> short: Overlay.window-height <= 600px;
+    // What the tabs show changed under the open dialog: recount / refresh.
+    property <[ProjectEntry]> projects: App.projects;
+    changed projects => {
+        SettingsApi.projects-changed();
+    }
+    property <WorkspaceView> ws: App.ws;
+    changed ws => {
+        SettingsApi.ws-changed();
+    }
+    property <int> refocus: SettingsApi.refocus-dialog;
+    changed refocus => {
+        root.focus-dialog();
+    }
+    property <string> tab: SettingsApi.tab;
+    changed tab => {
+        SettingsApi.tab-changed();
+    }
+    ModalBody {
+        flush: true;
+        HorizontalLayout {
+            // .settings-nav: 186 px with its border, padding 12px 8px, bg-sunken at 45 %
+            Rectangle {
+                width: 186px;
+                background: Theme.bg-sunken.with-alpha(0.45);
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    background: Theme.border;
+                }
+                VerticalLayout {
+                    padding-top: 12px;
+                    padding-bottom: 12px;
+                    padding-left: 8px;
+                    padding-right: 9px;
+                    spacing: 2px;
+                    alignment: start;
+                    accessible-role: AccessibleRole.tab-list;
+                    accessible-label: "Settings sections";
+                    NavItem {
+                        id: "github";
+                        label: "GitHub";
+                        icon: Icons.key-round;
+                        if App.account-state == AccountState.signed-in: NavDot {
+                            tooltip: "Signed in as " + App.account.login;
+                        }
+                    }
+                    NavItem {
+                        id: "categories";
+                        label: "Categories";
+                        icon: Icons.tag;
+                        if App.ws.config.categories.length > 0: NavBadge {
+                            text: App.ws.config.categories.length;
+                        }
+                    }
+                    NavItem {
+                        id: "environment";
+                        label: "Environment";
+                        icon: Icons.wrench;
+                    }
+                    NavItem {
+                        id: "workspace";
+                        label: "Workspace";
+                        icon: Icons.warehouse;
+                    }
+                    // .settings-nav-sep: 1 px, 6px 8px margins
+                    VerticalLayout {
+                        padding-top: 6px;
+                        padding-bottom: 6px;
+                        padding-left: 8px;
+                        padding-right: 8px;
+                        Rectangle {
+                            height: 1px;
+                            background: Theme.border;
+                        }
+                    }
+                    NavItem {
+                        id: "about";
+                        label: "About";
+                        icon: Icons.info;
+                        if App.update.installed && App.update.has-available: NavPill {
+                            text: "New";
+                            tooltip: "Update available";
+                        }
+                    }
+                }
+            }
+            // .settings-pane: scrolls, stable gutter, padding 18px 14px 24px 22px
+            pane := ScrollArea {
+                horizontal-stretch: 1;
+                content-height: pane-col.preferred-height;
+                pane-col := VerticalLayout {
+                    x: 0;
+                    width: pane.inner-width;
+                    padding-top: root.short ? 14px : 18px;
+                    padding-right: root.short ? 12px : 14px;
+                    padding-bottom: root.short ? 18px : 24px;
+                    padding-left: root.short ? 20px : 22px;
+                    alignment: start;
+                    if SettingsApi.tab == "github": GitHubTab { }
+                    if SettingsApi.tab == "categories": CategoriesTab { }
+                    if SettingsApi.tab == "environment": EnvironmentTab { }
+                    if SettingsApi.tab == "workspace": WorkspaceTab { }
+                    if SettingsApi.tab == "about": AboutTab { }
+                }
+            }
+            // .modal-body keeps `scrollbar-gutter: stable` when flush (overflow: hidden still
+            // reserves it): an empty 8 px column right of the pane's own scrollbar
+            Rectangle {
+                width: 8px;
+            }
+        }
+    }
+    // <input type="color">'s popover (WebView2's popup window): a layer over the body, since
+    // the pane clips, placed from the swatch's window position. It sits at the bottom of the
+    // dialog's column, so its window y is the dialog's inner bottom edge (and the dialog is
+    // centred in the window, which gives the top edge).
+    picker-layer := Rectangle {
+        height: 0px;
+        if SettingsApi.picker.open: ColorPicker {
+            origin-x: picker-layer.absolute-position.x;
+            origin-y: picker-layer.absolute-position.y;
+            bottom-edge: picker-layer.absolute-position.y;
+            top-edge: Overlay.window-height - picker-layer.absolute-position.y;
+        }
+    }
+}

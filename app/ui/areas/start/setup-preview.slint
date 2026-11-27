@@ -1,0 +1,171 @@
+// WorkspaceSetup.tsx SetupPreview: what setting up a workspace in `path` adds. Shared by the
+// landing page's setup card and WorkspaceSetupDialog. Lays itself out as a column; put it in
+// a VerticalLayout.
+import { Theme, Icons, Icon, Callout, TipTrigger } from "../../kit/kit.slint";
+import { StartUtil } from "api.slint";
+import { LineText, WrapText, PanelLabel, IconTile } from "parts.slint";
+
+// One .tree-row: icon tile, mono folder name (92 px column), what it's for.
+component TreeRow {
+    in property <image> icon;
+    in property <color> fg;
+    in property <color> bg;
+    in property <string> name;
+    in property <string> text;
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+        background: Theme.bg-surface;
+    }
+    // grid: 30px 92px minmax(0, 1fr), gap 10, padding 7 10 (+ the 1 px border)
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 11px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 10px;
+        HorizontalLayout {
+            width: 30px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                IconTile {
+                    size: 28px;
+                    border-radius: 7px;
+                    icon: root.icon;
+                    icon-size: 15px;
+                    fg: root.fg;
+                    bg: root.bg;
+                }
+            }
+        }
+        VerticalLayout {
+            width: 92px;
+            alignment: center;
+            LineText {
+                text: root.name;
+                font-family: Theme.mono;
+                font-size: 12px;
+                font-weight: 600;
+                color: Theme.text;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            WrapText {
+                text: root.text;
+                font-size: 12px;
+                color: Theme.text-secondary;
+            }
+        }
+    }
+}
+
+export component SetupPreview {
+    in property <string> path;
+    in property <int> entry-count;
+    VerticalLayout {
+        // .path-chip (margin-top 10)
+        Rectangle {
+            height: 10px;
+        }
+        chip := Rectangle {
+            border-radius: Theme.r-lg;
+            border-width: 1px;
+            border-color: Theme.border;
+            background: Theme.bg-sunken;
+            HorizontalLayout {
+                padding-left: 13px;
+                padding-right: 13px;
+                padding-top: 11px;
+                padding-bottom: 11px;
+                spacing: 11px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        source: Icons.folder-open;
+                        size: 16px;
+                        tint: Theme.accent;
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    WrapText {
+                        text: StartUtil.base-name(root.path);
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    LineText {
+                        text: root.path;
+                        font-family: Theme.mono;
+                        font-size: 11.5px;
+                        color: Theme.text-muted;
+                        overflow: elide;
+                    }
+                }
+            }
+            chip-ta := TouchArea { }
+            TipTrigger {
+                text: root.path;
+                hovered: chip-ta.has-hover;
+                origin: chip.absolute-position;
+                owner-width: chip.width;
+                owner-height: chip.height;
+                mouse-x: chip-ta.mouse-x;
+            }
+        }
+        // .panel-label (margin 18 0 8)
+        Rectangle {
+            height: 18px;
+        }
+        PanelLabel {
+            text: "HANGAR WILL ADD";
+        }
+        Rectangle {
+            height: 8px;
+        }
+        // .tree: rows 6 px apart
+        VerticalLayout {
+            spacing: 6px;
+            TreeRow {
+                icon: Icons.settings-2;
+                fg: Theme.text-secondary;
+                bg: Theme.bg-sunken;
+                name: ".hangar";
+                text: "Hangar's own data: categories and a project index";
+            }
+            TreeRow {
+                icon: Icons.briefcase;
+                fg: Theme.sec-projects;
+                bg: Theme.sec-projects-soft;
+                name: "Projects";
+                text: "Your own work";
+            }
+            TreeRow {
+                icon: Icons.book-open;
+                fg: Theme.sec-reference;
+                bg: Theme.sec-reference-soft;
+                name: "Reference";
+                text: "Code you keep for reference";
+            }
+            TreeRow {
+                icon: Icons.archive;
+                fg: Theme.sec-archive;
+                bg: Theme.sec-archive-soft;
+                name: ".archive";
+                text: "Archived projects";
+            }
+        }
+        if root.entry-count > 0: VerticalLayout {
+            padding-top: 14px;
+            Callout {
+                icon: Icons.info;
+                text: "This folder already has " + root.entry-count + " item" + (root.entry-count == 1 ? "" : "s") + ". They stay where they are; Hangar only adds the folders above.";
+            }
+        }
+    }
+}

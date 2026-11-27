@@ -1,0 +1,315 @@
+// Update.tsx AboutTab (Settings > About): version, update check, release notes. The settings
+// dialog hosts it in its pane (.settings-pane: padding 18 14 24 22, scrolls); its state is
+// AboutApi, the status App.update. AboutPreview stands in for the dialog in debug builds.
+import { Theme, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, Pill, Segmented, Callout, Shadow, Specular, Modal, ModalBody, ScrollArea } from "../../kit/kit.slint";
+import { App } from "../../shell/app.slint";
+import { AboutApi, StartUtil } from "api.slint";
+import { LineText, WrapText } from "parts.slint";
+import { MarkdownNotes } from "markdown.slint";
+
+// .hint: 12px, line-height 1.5, secondary.
+component HintText inherits WrapText {
+    font-size: 12px;
+    lh: 1.5;
+    color: Theme.text-secondary;
+}
+
+// Lays itself out as a column; give it the pane's content width.
+export component AboutTab {
+    // @media (max-height: 600px) (the window's height)
+    in property <bool> short;
+    property <bool> installed: App.update.installed;
+    // `update`: an installed copy with a newer release waiting
+    property <bool> update: App.update.installed && App.update.has-available;
+    // newOne: the changelog shows the new release
+    property <bool> new-one: root.update && AboutApi.shown == "new";
+    property <string> notes: root.new-one ? App.update.available.notes : App.update.current-notes;
+    property <string> date: StartUtil.short-date(root.new-one ? App.update.available.date : App.update.current-date);
+    preferred-height: col.preferred-height;
+    min-height: col.preferred-height;
+    // useState on mount: a fresh check result and the new release's notes first
+    init => {
+        AboutApi.shown = "new";
+        AboutApi.up-to-date = false;
+        AboutApi.error = "";
+    }
+    col := VerticalLayout {
+        if !App.update-loaded: HorizontalLayout {
+            alignment: start;
+            Spinner {
+                size: 16px;
+            }
+        }
+        if App.update-loaded: VerticalLayout {
+            // .settings-pane-head (margin-bottom 16, 12 when short)
+            LineText {
+                text: "About";
+                font-family: Theme.font-display;
+                font-size: 15.5px;
+                font-weight: 700; // CSS 650: WebView2 draws the Bold instance
+                letter-spacing: -0.23px;
+                color: Theme.text;
+            }
+            Rectangle {
+                height: 4px;
+            }
+            HintText {
+                text: "Version information, release notes, and automatic updates.";
+            }
+            Rectangle {
+                height: root.short ? 12px : 16px;
+            }
+            // .about-hero (padding 14 16, 11 14 when short; margin-bottom 14 / 10)
+            Rectangle {
+                Shadow {
+                    width: parent.width;
+                    height: parent.height;
+                    elevation: Theme.shadow-xs;
+                    radius: Theme.r-lg;
+                    fill: Theme.bg-surface;
+                }
+                Rectangle {
+                    border-radius: Theme.r-lg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.bg-surface;
+                }
+                HorizontalLayout {
+                    padding-left: root.short ? 15px : 17px;
+                    padding-right: root.short ? 15px : 17px;
+                    padding-top: root.short ? 12px : 15px;
+                    padding-bottom: root.short ? 12px : 15px;
+                    spacing: 14px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            source: @image-url("images/app-icon-40.png");
+                            width: 40px;
+                            height: 40px;
+                        }
+                    }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        // .row (gap 8): title + version pill
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            height: max(21px, 16px * 1.45);
+                            LineText {
+                                text: "Hangar";
+                                font-family: Theme.font-display;
+                                font-size: 16px;
+                                font-weight: 700;
+                                letter-spacing: -0.32px;
+                                color: Theme.text;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                Pill {
+                                    text: App.update.current;
+                                    mono: true;
+                                }
+                            }
+                        }
+                        Rectangle {
+                            height: 2px;
+                        }
+                        HintText {
+                            text: root.installed ? "Installed · updates automatically" : "Portable exe · doesn't update";
+                        }
+                    }
+                    if root.installed && !root.update: HorizontalLayout {
+                        spacing: 8px;
+                        if AboutApi.up-to-date: VerticalLayout {
+                            alignment: center;
+                            Pill {
+                                text: "Up to date";
+                                tone: "ok";
+                                icon: Icons.circle-check;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: "Check for updates";
+                                icon: Icons.refresh-cw;
+                                size: ButtonSize.small;
+                                busy: AboutApi.checking;
+                                enabled: !AboutApi.checking;
+                                clicked => {
+                                    AboutApi.check();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                height: root.short ? 10px : 14px;
+            }
+            // .card: the changelog
+            Rectangle {
+                Shadow {
+                    width: parent.width;
+                    height: parent.height;
+                    elevation: Theme.shadow-xs;
+                    radius: Theme.r-lg;
+                    fill: Theme.bg-surface;
+                }
+                Rectangle {
+                    border-radius: Theme.r-lg;
+                    border-width: 1px;
+                    border-color: Theme.border;
+                    background: Theme.bg-surface;
+                    Specular {
+                        width: parent.width;
+                        height: parent.height;
+                        radius: Theme.r-lg;
+                    }
+                }
+                VerticalLayout {
+                    padding-left: 17px;
+                    padding-right: 17px;
+                    padding-top: 15px;
+                    padding-bottom: 15px;
+                    // .row (margin-bottom 8)
+                    HorizontalLayout {
+                        spacing: 8px;
+                        height: max(root.update ? 33px : 13.5px * 1.45, root.update ? 27px : 0px);
+                        if root.update: VerticalLayout {
+                            alignment: center;
+                            Segmented {
+                                items: [
+                                    { id: "new", label: App.update.available.version + " · new" },
+                                    { id: "installed", label: App.update.current + " · installed" },
+                                ];
+                                value: root.new-one ? "new" : "installed";
+                                changed-to(id) => {
+                                    AboutApi.shown = id;
+                                }
+                            }
+                        }
+                        if !root.update: LineText {
+                            text: "What's new in " + App.update.current;
+                            font-size: 13.5px;
+                            font-weight: 600;
+                            color: Theme.text;
+                        }
+                        Rectangle {
+                            horizontal-stretch: 1;
+                        }
+                        if root.update: VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: "Update to " + App.update.available.version;
+                                icon: Icons.circle-arrow-up;
+                                size: ButtonSize.small;
+                                kind: ButtonKind.primary;
+                                clicked => {
+                                    App.open-update-dialog();
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 8px;
+                    }
+                    if root.date != "": VerticalLayout {
+                        padding-bottom: 8px;
+                        HintText {
+                            text: "Released " + root.date;
+                        }
+                    }
+                    if root.notes != "": MarkdownNotes {
+                        text: root.notes;
+                        box-max: root.short ? 175px : 220px;
+                        border-color: Theme.border-subtle;
+                    }
+                    if root.notes == "": HintText {
+                        text: root.new-one ? "No release notes." : "This build wasn't made from a GitHub release, so it has no release notes.";
+                    }
+                }
+            }
+            Rectangle {
+                height: 12px;
+            }
+            if root.installed: HintText {
+                text: "Hangar looks for a new version on GitHub when it starts and every hour, and shows an Update button in the title bar when there is one.";
+            }
+            if !root.installed: VerticalLayout {
+                HintText {
+                    text: "This portable copy can't update. For a newer version, download it from the releases page, or use the installer: an installed Hangar keeps itself up to date.";
+                }
+                Rectangle {
+                    height: 8px;
+                }
+                HorizontalLayout {
+                    alignment: start;
+                    Button {
+                        text: "Open releases";
+                        icon: Icons.external-link;
+                        size: ButtonSize.small;
+                        clicked => {
+                            AboutApi.open-releases();
+                        }
+                    }
+                }
+            }
+            if AboutApi.error != "": VerticalLayout {
+                padding-top: 12px;
+                Callout {
+                    tone: "danger";
+                    text: AboutApi.error;
+                }
+            }
+        }
+    }
+}
+
+// Debug builds only: a stand-in for SettingsDialog (780 px, tall, flush; the 186 px section
+// nav left empty) with the About tab in its pane, so the tab can be compared with the React
+// Settings > About before the settings area hosts it.
+export component AboutPreview inherits Modal {
+    title: "Settings";
+    dialog-width: 780px;
+    tall: true;
+    close => {
+        AboutApi.preview = false;
+    }
+    // the tall dialog's height, less its border and the 55 px head
+    property <length> body-h: (root.area-height <= 620px ? root.area-height - 28px : min(748px, root.area-height - 36px)) - 2px - 55px;
+    ModalBody {
+        flush: true;
+        HorizontalLayout {
+            height: root.body-h;
+            // .settings-nav (border-right, a hint of the sunken colour)
+            Rectangle {
+                width: 186px;
+                background: Theme.bg-sunken.with-alpha(0.45);
+                Rectangle {
+                    x: parent.width - 1px;
+                    width: 1px;
+                    background: Theme.border;
+                }
+            }
+            // .settings-pane: padding 18 14 24 22 (14 12 18 20 when short), scrollbar-gutter
+            pane := ScrollArea {
+                horizontal-stretch: 1;
+                property <bool> short: root.area-height <= 600px;
+                content-height: tab.preferred-height + (self.short ? 32px : 42px);
+                tab := AboutTab {
+                    x: pane.short ? 20px : 22px;
+                    y: pane.short ? 14px : 18px;
+                    width: pane.inner-width - (pane.short ? 32px : 36px);
+                    height: self.preferred-height;
+                    short: pane.short;
+                }
+            }
+            // .modal-body keeps its scrollbar gutter (scrollbar-gutter: stable) even when flush
+            Rectangle {
+                width: 8px;
+            }
+        }
+    }
+}

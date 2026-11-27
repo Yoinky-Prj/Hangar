@@ -1,0 +1,623 @@
+// Pieces of AddProjectDialog.tsx that the kit doesn't have: the repo browser (.owners,
+// .repo-list, .repo-item), .form-panel, CategoryPicker, SectionPicker, BranchInput (.combo)
+// and the spinning RefreshCw icon button. Sizes are the CSS ones (workspace.css "Add Project
+// Dialog", primitives.css), line boxes included: Slint draws a single line at the font's own
+// height, CSS at font-size x line-height, so text that sits in a line box gets that height.
+import { Theme, Ease, Mix, Icons, Icon, Spinner, Button, ButtonKind, Pill, CategoryToggle, Segmented, SegmentItem, TextField, Checkbox, ComboList, ComboItem, ScrollArea, FocusOutline, FocusState, TipTrigger } from "../../kit/kit.slint";
+import { RepoRow, CategoryPick } from "api.slint";
+
+// RefreshCw turned in 7.5 degree steps (the software renderer can't rotate): 48 frames, one
+// turn per 0.85 s like `.spin`. Made from app/ui/icons/lucide/refresh-cw.svg the way
+// app/tools/gen-icons.tsx makes the LoaderCircle frames.
+global RefreshFrames {
+    out property <[image]> frames: [
+        @image-url("icons/refresh-cw-0000.svg"),
+        @image-url("icons/refresh-cw-0075.svg"),
+        @image-url("icons/refresh-cw-0150.svg"),
+        @image-url("icons/refresh-cw-0225.svg"),
+        @image-url("icons/refresh-cw-0300.svg"),
+        @image-url("icons/refresh-cw-0375.svg"),
+        @image-url("icons/refresh-cw-0450.svg"),
+        @image-url("icons/refresh-cw-0525.svg"),
+        @image-url("icons/refresh-cw-0600.svg"),
+        @image-url("icons/refresh-cw-0675.svg"),
+        @image-url("icons/refresh-cw-0750.svg"),
+        @image-url("icons/refresh-cw-0825.svg"),
+        @image-url("icons/refresh-cw-0900.svg"),
+        @image-url("icons/refresh-cw-0975.svg"),
+        @image-url("icons/refresh-cw-1050.svg"),
+        @image-url("icons/refresh-cw-1125.svg"),
+        @image-url("icons/refresh-cw-1200.svg"),
+        @image-url("icons/refresh-cw-1275.svg"),
+        @image-url("icons/refresh-cw-1350.svg"),
+        @image-url("icons/refresh-cw-1425.svg"),
+        @image-url("icons/refresh-cw-1500.svg"),
+        @image-url("icons/refresh-cw-1575.svg"),
+        @image-url("icons/refresh-cw-1650.svg"),
+        @image-url("icons/refresh-cw-1725.svg"),
+        @image-url("icons/refresh-cw-1800.svg"),
+        @image-url("icons/refresh-cw-1875.svg"),
+        @image-url("icons/refresh-cw-1950.svg"),
+        @image-url("icons/refresh-cw-2025.svg"),
+        @image-url("icons/refresh-cw-2100.svg"),
+        @image-url("icons/refresh-cw-2175.svg"),
+        @image-url("icons/refresh-cw-2250.svg"),
+        @image-url("icons/refresh-cw-2325.svg"),
+        @image-url("icons/refresh-cw-2400.svg"),
+        @image-url("icons/refresh-cw-2475.svg"),
+        @image-url("icons/refresh-cw-2550.svg"),
+        @image-url("icons/refresh-cw-2625.svg"),
+        @image-url("icons/refresh-cw-2700.svg"),
+        @image-url("icons/refresh-cw-2775.svg"),
+        @image-url("icons/refresh-cw-2850.svg"),
+        @image-url("icons/refresh-cw-2925.svg"),
+        @image-url("icons/refresh-cw-3000.svg"),
+        @image-url("icons/refresh-cw-3075.svg"),
+        @image-url("icons/refresh-cw-3150.svg"),
+        @image-url("icons/refresh-cw-3225.svg"),
+        @image-url("icons/refresh-cw-3300.svg"),
+        @image-url("icons/refresh-cw-3375.svg"),
+        @image-url("icons/refresh-cw-3450.svg"),
+        @image-url("icons/refresh-cw-3525.svg")
+    ];
+}
+
+// <button className="btn icon"><RefreshCw className={spinning ? "spin" : ""} /></button>
+export component RefreshButton {
+    in property <bool> spinning;
+    in property <bool> enabled: true;
+    in property <string> tooltip;
+    callback clicked();
+    property <int> frame: root.spinning && !Theme.reduce-motion ? mod(floor(animation-tick() / 0.85s * 48), 48) : 0;
+    width: 32px;
+    height: 32px;
+    Button {
+        width: root.width;
+        icon: root.spinning ? RefreshFrames.frames[root.frame] : Icons.refresh-cw;
+        icon-only: true;
+        enabled: root.enabled;
+        tooltip: root.tooltip;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A line of text in a CSS line box (font-size x line-height), glyphs centred in it.
+export component Line inherits Text {
+    in property <float> lh: 1.45;
+    height: self.font-size * root.lh;
+    vertical-alignment: center;
+    wrap: no-wrap;
+}
+
+// .hint text that may wrap, in CSS line boxes (line-height 1.5: 18 px a line). Slint 1.19
+// applies line-height-factor to every line, the first included, as CSS does.
+export component HintBlock {
+    in property <string> text;
+    in property <color> color: Theme.text-secondary;
+    VerticalLayout {
+        Text {
+            text: root.text;
+            font-size: 12px;
+            color: root.color;
+            wrap: word-wrap;
+            line-height-factor: Theme.lh-150;
+        }
+    }
+}
+
+// .field in a .form-panel: the 12px / 600 label in its 17.4 px line box, 5 px above the
+// control. (The panel's 8 px between fields is the caller's.)
+export component Fld {
+    in property <string> label;
+    vertical-stretch: 0;
+    VerticalLayout {
+        spacing: 5px;
+        Line {
+            text: root.label;
+            font-size: 12px;
+            font-weight: 600;
+            color: Theme.text-secondary;
+        }
+        @children
+    }
+}
+
+// <label className="check"><input type="checkbox" /> ...</label>: inline-flex, 8 px between
+// the box and each run of text (a <span className="mono"> is a run of its own), in a 12.5px
+// line box with 6 px above and below. Children are the label's runs (Line or Text); clicking
+// them toggles the box, as a <label> does.
+export component CheckLine {
+    in-out property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled(bool);
+    vertical-stretch: 0;
+    min-height: 6px + 12.5px * 1.45 + 6px;
+    preferred-height: self.min-height;
+    max-height: self.min-height;
+    accessible-role: AccessibleRole.none;
+    label-ta := TouchArea {
+        y: 6px;
+        width: row.preferred-width;
+        height: 12.5px * 1.45;
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.checked = !root.checked;
+            root.toggled(root.checked);
+        }
+    }
+    row := HorizontalLayout {
+        y: 6px;
+        height: 12.5px * 1.45;
+        spacing: 8px;
+        alignment: start;
+        Checkbox {
+            checked <=> root.checked;
+            enabled: root.enabled;
+            toggled(v) => {
+                root.toggled(v);
+            }
+        }
+        @children
+    }
+}
+
+// .kv in a .card: an 82 px muted key and its value, baseline aligned (12px / 12.5px text at
+// line-height 1.45): the row is 18.4 px, the key 1 px lower than the value.
+export component KvLine {
+    in property <string> key;
+    in property <string> value;
+    in property <bool> faint;
+    vertical-stretch: 0;
+    height: 1px + 12px * 1.45;
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            padding-top: 1px;
+            alignment: start;
+            Line {
+                width: 82px;
+                text: root.key;
+                font-size: 12px;
+                color: Theme.text-muted;
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            horizontal-stretch: 1;
+            Line {
+                text: root.value;
+                font-size: 12.5px;
+                color: root.faint ? Theme.text-muted : Theme.text;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// A .mono text that wraps in CSS line boxes of 12px x line-height 1.45. Slint scales the font's
+// own line height by line-height-factor, and Cascadia Mono's differs from Segoe UI's, so the
+// factor comes from a hidden one-line probe.
+export component MonoBlock {
+    in property <string> text;
+    in property <color> color: Theme.text;
+    probe := Text {
+        visible: false;
+        text: "M";
+        font-family: Theme.mono;
+        font-size: 12px;
+    }
+    VerticalLayout {
+        Text {
+            text: root.text;
+            font-family: Theme.mono;
+            font-size: 12px;
+            color: root.color;
+            wrap: word-wrap;
+            line-height-factor: 12px * 1.45 / max(1px, probe.preferred-height);
+        }
+    }
+}
+
+// .form-panel: a soft panel around the clone / new / import options.
+export component FormPanel {
+    vertical-stretch: 0;
+    Rectangle {
+        border-radius: Theme.r-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        // color-mix(in srgb, var(--bg-sunken) 45%, var(--bg-surface))
+        background: Theme.bg-sunken.mix(Theme.bg-surface, 0.45);
+    }
+    VerticalLayout {
+        padding-left: 1px + 14px;
+        padding-right: 1px + 14px;
+        padding-top: 1px + 11px;
+        padding-bottom: 1px + 11px;
+        @children
+    }
+}
+
+// SectionPicker: Projects | Reference ("projects" | "reference").
+export component SectionPicker {
+    in-out property <string> value;
+    min-width: seg.min-width;
+    preferred-width: seg.preferred-width;
+    max-width: seg.max-width;
+    height: 33px;
+    seg := Segmented {
+        width: root.width;
+        items: [{ id: "projects", label: "Projects" }, { id: "reference", label: "Reference" }];
+        value <=> root.value;
+    }
+}
+
+// CategoryPicker: the workspace's categories as toggles that wrap (gap 6), or "No categories
+// yet. Create one" when there are none.
+export component CategoryPicker {
+    in property <[CategoryPick]> items;
+    callback toggle(string);
+    callback manage();
+    vertical-stretch: 0;
+    VerticalLayout {
+        if root.items.length == 0: HorizontalLayout {
+            alignment: start;
+            Line {
+                text: "No categories yet. ";
+                font-size: 12px;
+                lh: 1.5;
+                color: Theme.text-secondary;
+            }
+            Rectangle {
+                width: link.preferred-width;
+                height: 18px;
+                link := Line {
+                    text: "Create one";
+                    font-size: 12px;
+                    lh: 1.5;
+                    color: Theme.accent;
+                }
+                // a:hover { text-decoration: underline; text-underline-offset: 2px }
+                Rectangle {
+                    y: 9px + 6px + 1px;
+                    height: 1px;
+                    background: Theme.accent;
+                    visible: link-ta.has-hover;
+                }
+                link-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.manage();
+                    }
+                }
+            }
+        }
+        if root.items.length > 0: FlexboxLayout {
+            spacing: 6px;
+            alignment: start;
+            for c in root.items: CategoryToggle {
+                name: c.name;
+                color: c.color;
+                on: c.on;
+                clicked => {
+                    root.toggle(c.id);
+                }
+            }
+        }
+    }
+}
+
+// .owners button: a 25 px pill chip ("All", each owner).
+export component OwnerChip {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked();
+    property <bool> hovered: ta.has-hover && !root.on;
+    min-width: label.preferred-width + 22px;
+    preferred-width: label.preferred-width + 22px;
+    height: 25px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.text;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: root.on ? Theme.accent-border : Theme.border;
+        background: root.on ? Theme.accent-soft : root.hovered ? Theme.bg-hover : Theme.bg-surface;
+        animate background, border-color { duration: Theme.dur-fast; }
+    }
+    label := Text {
+        text: root.text;
+        font-size: 12px;
+        font-weight: root.on ? 600 : Theme.medium;
+        color: root.on ? Theme.accent : root.hovered ? Theme.text : Theme.text-secondary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        animate color { duration: Theme.dur-fast; }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: fs.has-focus && FocusState.keyboard;
+        radius: root.height / 2;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// .repo-item: one repo (name, lock / fork, archived / in-workspace pills, language, stars,
+// last push, description). Disabled when it's already in the workspace.
+export component RepoItem {
+    in property <RepoRow> item;
+    // A job runs: clicks do nothing (the body is inert anyway).
+    in property <bool> busy;
+    callback picked();
+    property <bool> disabled: root.item.in-ws;
+    property <bool> hovered: ta.has-hover && !root.disabled;
+    property <color> name-ink: root.disabled ? Theme.text-muted : Theme.text;
+    // .top is as tall as its tallest item: a pill (21 px) or the 13px name's line box.
+    property <length> top-h: root.item.repo.archived || root.item.in-ws ? 21px : 13px * 1.45;
+    // Fixed from the content (not from the layout, whose text could depend on the width the
+    // list gives it, which depends on whether it scrolls): padding 7 + border 1 each side,
+    // .top, and .desc (margin-top 2, 12px at line-height 1.45).
+    property <length> h: 16px + root.top-h + (root.item.repo.description != "" ? 2px + 12px * 1.45 : 0px);
+    vertical-stretch: 0;
+    min-height: root.h;
+    preferred-height: root.h;
+    max-height: root.h;
+    accessible-role: AccessibleRole.list-item;
+    accessible-label: root.item.repo.full-name;
+    accessible-enabled: !root.disabled;
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        // :hover:not(.disabled) outranks .on
+        border-color: root.hovered ? Theme.border-strong : root.item.on ? Theme.selected-border : transparent;
+        background: root.hovered ? Theme.bg-hover : root.item.on ? Theme.bg-selected : root.disabled ? transparent : Theme.bg-surface;
+        animate background, border-color { duration: Theme.dur-fast; }
+    }
+    col := VerticalLayout {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        padding-left: 1px + 11px;
+        padding-right: 1px + 11px;
+        padding-top: 1px + 7px;
+        padding-bottom: 1px + 7px;
+        spacing: 2px;
+        HorizontalLayout {
+            height: root.top-h;
+            spacing: 6px;
+            Text {
+                text: root.item.repo.full-name;
+                font-size: 13px;
+                font-weight: 700;
+                color: root.name-ink;
+                vertical-alignment: center;
+                overflow: elide;
+                horizontal-stretch: 0;
+            }
+            if root.item.repo.private: VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.lock;
+                    size: 12px;
+                    tint: Theme.text-secondary;
+                }
+            }
+            if root.item.repo.fork: VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.git-fork;
+                    size: 12px;
+                    tint: Theme.text-secondary;
+                }
+            }
+            if root.item.repo.archived: VerticalLayout {
+                alignment: center;
+                Pill {
+                    text: "archived";
+                }
+            }
+            if root.item.in-ws: VerticalLayout {
+                alignment: center;
+                Pill {
+                    text: "in workspace";
+                    tone: "ok";
+                    icon: Icons.circle-check;
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            if root.item.repo.language != "": Line {
+                text: root.item.repo.language;
+                font-size: 12px;
+                lh: 1.5;
+                color: Theme.text-secondary;
+            }
+            if root.item.stars != "": HorizontalLayout {
+                spacing: 3px;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        source: Icons.star;
+                        size: 11px;
+                        tint: Theme.text-secondary;
+                    }
+                }
+                Line {
+                    text: root.item.stars;
+                    font-size: 12px;
+                    lh: 1.5;
+                    color: Theme.text-secondary;
+                }
+            }
+            Line {
+                text: root.item.pushed;
+                font-size: 12px;
+                lh: 1.5;
+                color: Theme.text-secondary;
+            }
+        }
+        if root.item.repo.description != "": Line {
+            text: root.item.repo.description;
+            font-size: 12px;
+            color: root.disabled ? Theme.text-muted : Theme.text-secondary;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.disabled ? MouseCursor.default : MouseCursor.pointer;
+        clicked => {
+            if !root.disabled && !root.busy {
+                root.picked();
+            }
+        }
+    }
+}
+
+// .repo-list .empty: a centred message (and spinner), at least 104 px high.
+export component ListEmpty {
+    in property <string> text;
+    in property <bool> spinning;
+    vertical-stretch: 0;
+    min-height: max(104px, col.min-height);
+    preferred-height: max(104px, col.preferred-height);
+    col := VerticalLayout {
+        alignment: center;
+        padding: 18px;
+        spacing: 10px;
+        if root.spinning: HorizontalLayout {
+            alignment: center;
+            Spinner {
+                size: 20px;
+                tint: Theme.text-secondary;
+            }
+        }
+        VerticalLayout {
+            Text {
+                text: root.text;
+                font-size: 13px;
+                color: Theme.text-secondary;
+                horizontal-alignment: center;
+                wrap: word-wrap;
+                line-height-factor: Theme.lh-145;
+            }
+        }
+    }
+}
+
+// .repo-list: a sunken box of repo items, 204 px at most, scrolling (the scrollbar takes
+// 8 px only while it scrolls: no stable gutter here). Shows `empty` (with a spinner when
+// `loading`) instead of items when it's set.
+export component RepoList {
+    in property <[RepoRow]> rows;
+    in property <string> empty;
+    in property <bool> loading;
+    in property <bool> busy;
+    callback picked(string);
+    property <length> content-h: root.empty != "" ? blank.preferred-height + 8px : list.preferred-height + 8px;
+    vertical-stretch: 0;
+    height: min(204px, root.content-h + 2px);
+    Rectangle {
+        border-radius: Theme.r-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.bg-sunken;
+    }
+    scroll := ScrollArea {
+        x: 1px;
+        y: 1px;
+        width: parent.width - 2px;
+        height: parent.height - 2px;
+        border-radius: Theme.r-lg - 1px;
+        content-height: root.content-h;
+        blank := ListEmpty {
+            x: 4px;
+            y: 4px;
+            width: scroll.width - 8px;
+            visible: root.empty != "";
+            text: root.empty;
+            spinning: root.loading && root.empty != "";
+        }
+        list := VerticalLayout {
+            x: 4px;
+            y: 4px;
+            width: (scroll.scrollable ? scroll.inner-width : scroll.width) - 8px;
+            spacing: 3px;
+            visible: root.empty == "";
+            for r in root.rows: RepoItem {
+                item: r;
+                busy: root.busy;
+                picked => {
+                    root.picked(r.repo.full-name);
+                }
+            }
+        }
+    }
+}
+
+// BranchInput: a mono text field with the repo's branch names as themed suggestions under it
+// (open while focused and something matches; picking one fills the field).
+export component BranchInput {
+    in-out property <string> text;
+    in property <[ComboItem]> matches;
+    in property <int> current: -1;
+    callback edited(string);
+    property <bool> open;
+    // How far the open list reaches below the field (0 when closed): 4 px gap, then the
+    // .combo-list (rows of 12 + 16 px, 4 px padding and a 1 px border each side, 200 px at most).
+    out property <length> overhang: root.open && root.matches.length > 0 ? 4px + min(200px, root.matches.length * 28px + 10px) : 0;
+    height: 32px;
+    min-width: 40px;
+    field := TextField {
+        width: root.width;
+        text <=> root.text;
+        placeholder: "default branch";
+        mono: true;
+        edited(t) => {
+            root.open = true;
+            root.edited(t);
+        }
+        changed has-focus => {
+            root.open = self.has-focus;
+        }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.open = false;
+            }
+            reject
+        }
+    }
+    if root.open && root.matches.length > 0: list := ComboList {
+        y: root.height + 4px;
+        width: root.width;
+        items: root.matches;
+        current: root.current;
+        pick(i) => {
+            root.text = root.matches[i].label;
+            root.open = false;
+            root.edited(root.text);
+        }
+    }
+}

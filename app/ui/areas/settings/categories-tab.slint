@@ -1,0 +1,217 @@
+// CategoriesTab and CategoryRow (SettingsDialog.tsx): rename, recolour and delete each
+// category, and add new ones.
+import { Theme, Icons, Button, ButtonKind, ButtonSize, TextField, Card, Overlay } from "../../kit/kit.slint";
+import { App } from "../../shell/app.slint";
+import { SettingsApi, CategoryRow } from "api.slint";
+import { HintText, PaneHead } from "parts.slint";
+import { ColorSwatch } from "color-picker.slint";
+
+// util.ts CATEGORY_COLORS
+global Palette {
+    out property <[string]> colors: ["#5b8def", "#3fb37f", "#e5a23b", "#e5604f", "#a374e8", "#3bb6c9", "#d9669b", "#8a94a6"];
+}
+
+// .cat-row: swatch, name, usage, Save (when edited) and delete (with Delete / Keep to confirm).
+// `n`, `c` and `confirm` are the row's own state (useState), started from the category.
+component CategoryRowView {
+    in property <CategoryRow> cat;
+    property <string> n: root.cat.name;
+    property <string> c: root.cat.hex;
+    property <bool> confirm;
+    property <bool> dirty: SettingsApi.trim(root.n) != root.cat.name || root.c != root.cat.hex;
+    function save() {
+        SettingsApi.update-category(root.cat.id, root.n, root.c);
+    }
+    // The name field is `width: 100%`, so the row overflows by everything else and flex-shrink
+    // takes that back from the field and the 26 px delete button in proportion to their
+    // widths; the button gives up to half of itself (its min is the 13 px icon). Text
+    // buttons can't shrink below their text.
+    save-probe := Text {
+        visible: false;
+        text: "Save";
+        font-size: 12px;
+        font-weight: 600;
+    }
+    property <length> save-w: save-probe.preferred-width + 37px; // 1+9 | icon 12 | 5 | text | 9+1
+    property <length> overflow: 30px + 76px + 26px + (root.dirty ? root.save-w : 0px) + 8px * (root.dirty ? 4 : 3);
+    property <length> trash-w: max(13px, 26px - root.overflow * 26px / (row.width + 26px));
+    VerticalLayout {
+        row := HorizontalLayout {
+            padding-top: 7px;
+            padding-bottom: 7px;
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                ColorSwatch {
+                    key: root.cat.id;
+                    hex: root.c;
+                    picked(h) => {
+                        root.c = h;
+                    }
+                }
+            }
+            TextField {
+                horizontal-stretch: 1;
+                text <=> root.n;
+                accepted => {
+                    if root.dirty {
+                        root.save();
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                HintText {
+                    width: 76px;
+                    horizontal-alignment: TextHorizontalAlignment.right;
+                    wrap: TextWrap.no-wrap;
+                    text: root.cat.usage + " project" + (root.cat.usage == 1 ? "" : "s");
+                }
+            }
+            if root.dirty: VerticalLayout {
+                alignment: center;
+                Button {
+                    kind: ButtonKind.primary;
+                    size: ButtonSize.small;
+                    icon: Icons.pencil;
+                    icon-size: 12px;
+                    text: "Save";
+                    clicked => {
+                        root.save();
+                        SettingsApi.refocus-dialog += 1;
+                    }
+                }
+            }
+            if root.confirm: VerticalLayout {
+                alignment: center;
+                Button {
+                    kind: ButtonKind.danger;
+                    size: ButtonSize.small;
+                    text: "Delete";
+                    clicked => {
+                        SettingsApi.delete-category(root.cat.id);
+                        SettingsApi.refocus-dialog += 1;
+                    }
+                }
+            }
+            if root.confirm: VerticalLayout {
+                alignment: center;
+                Button {
+                    size: ButtonSize.small;
+                    text: "Keep";
+                    clicked => {
+                        root.confirm = false;
+                        SettingsApi.refocus-dialog += 1;
+                    }
+                }
+            }
+            if !root.confirm: VerticalLayout {
+                alignment: center;
+                Button {
+                    width: root.trash-w;
+                    kind: ButtonKind.ghost;
+                    size: ButtonSize.small;
+                    icon: Icons.trash;
+                    icon-only: true;
+                    tooltip: "Delete category";
+                    clicked => {
+                        root.confirm = true;
+                        SettingsApi.refocus-dialog += 1;
+                    }
+                }
+            }
+        }
+        // border-bottom: 1px solid var(--border-subtle) (`:last-of-type` never matches a row:
+        // the add bar after them is a div too)
+        Rectangle {
+            height: 1px;
+            background: Theme.border-subtle;
+        }
+    }
+}
+
+export component CategoriesTab {
+    property <length> gap: Overlay.window-height <= 600px ? 12px : 16px;
+    property <string> new-name;
+    property <string> new-hex;
+    function add() {
+        if SettingsApi.add-category(root.new-name, root.new-hex) {
+            root.new-name = "";
+            root.new-hex = Palette.colors[mod(App.ws.config.categories.length, Palette.colors.length)];
+        }
+    }
+    init => {
+        root.new-hex = Palette.colors[mod(App.ws.config.categories.length, Palette.colors.length)];
+    }
+    // autoFocus on the new category's name
+    Timer {
+        interval: 1ms;
+        running: true;
+        triggered => {
+            self.running = false;
+            new-input.focus();
+        }
+    }
+    VerticalLayout {
+        PaneHead {
+            title: "Categories";
+            text: "Categories are tags. A project can have several, and changing them never moves any files. Deleting a category removes it from its projects.";
+        }
+        Rectangle {
+            height: root.gap;
+        }
+        Card {
+            if SettingsApi.categories.length == 0: VerticalLayout {
+                padding-top: 8px;
+                padding-bottom: 8px;
+                HintText {
+                    text: "No categories yet. Add one below to tag and filter projects.";
+                }
+            }
+            for cat in SettingsApi.categories: CategoryRowView {
+                cat: cat;
+            }
+            // .cat-add-bar: 12 px below the rows, a border, 14 px of padding
+            VerticalLayout {
+                padding-top: 12px;
+                Rectangle {
+                    height: 1px;
+                    background: Theme.border;
+                }
+                HorizontalLayout {
+                    padding-top: 14px;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        ColorSwatch {
+                            key: "new";
+                            hex: root.new-hex;
+                            picked(h) => {
+                                root.new-hex = h;
+                            }
+                        }
+                    }
+                    new-input := TextField {
+                        horizontal-stretch: 1;
+                        placeholder: "New category, e.g. Bots";
+                        text <=> root.new-name;
+                        accepted => {
+                            if SettingsApi.trim(root.new-name) != "" {
+                                root.add();
+                            }
+                        }
+                    }
+                    Button {
+                        kind: ButtonKind.primary;
+                        icon: Icons.plus;
+                        text: "Add";
+                        enabled: SettingsApi.trim(root.new-name) != "";
+                        clicked => {
+                            root.add();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

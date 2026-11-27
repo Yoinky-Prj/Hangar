@@ -1,0 +1,172 @@
+// Small pieces the start area's screens share: CSS line boxes, icon tiles, the panel label,
+// the workspace count chip and the row × button.
+import { Theme, Ease, Icons, Icon, Preview, FocusState, FocusOutline, TipTrigger } from "../../kit/kit.slint";
+
+// One line of text in a CSS line box (line-height `lh`, body default 1.45): the box is
+// lh x font-size high and the glyphs sit in its middle (half-leading), as in the WebView.
+// Set `font-size` (the line box is computed from it).
+export component LineText inherits Text {
+    in property <float> lh: 1.45;
+    height: self.font-size * self.lh;
+    vertical-alignment: center;
+}
+
+// Wrapping text with a CSS line-height: every line `lh` x font-size high, the glyphs in its
+// middle. Slint hands parley `natural x line-height-factor` as the line height of each line
+// (CSS semantics: half the leading above and below), so the factor is lh over the font's
+// natural line height, which a hidden one-line probe measures (it varies with the font and
+// weight). No padding needed.
+export component WrapText {
+    in property <string> text;
+    in property <length> font-size: 13px;
+    in property <int> font-weight: 400;
+    in property <string> font-family: Theme.font-sans;
+    in property <brush> color: Theme.text;
+    in property <float> lh: 1.45;
+    in property <TextHorizontalAlignment> horizontal-alignment: left;
+    in property <float> letter-spacing-em: 0;
+    probe := Text {
+        visible: false;
+        text: "Hg";
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        font-family: root.font-family;
+    }
+    VerticalLayout {
+        Text {
+            text: root.text;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            font-family: root.font-family;
+            color: root.color;
+            letter-spacing: root.letter-spacing-em * root.font-size;
+            horizontal-alignment: root.horizontal-alignment;
+            wrap: word-wrap;
+            line-height-factor: root.lh * root.font-size / max(1px, probe.preferred-height);
+        }
+    }
+}
+
+// .panel-label: "WORKSPACES", "HANGAR WILL ADD" (11px / 700, 0.06em, uppercase, muted).
+// Put the text in capitals. Margins (18 / 8) are the caller's.
+export component PanelLabel inherits LineText {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.66px;
+    color: Theme.text-muted;
+}
+
+// A tinted icon tile: .bay-icon (34, radius 9, 17 px icon), .tree-icon (28, radius 7, 15 px),
+// .recent-icon (34, radius 9, accent).
+export component IconTile inherits Rectangle {
+    in property <image> icon;
+    in property <length> size: 34px;
+    in property <length> icon-size: 17px;
+    in property <color> fg: Theme.accent;
+    in property <color> bg: Theme.accent-soft;
+    width: root.size;
+    height: root.size;
+    background: root.bg;
+    Icon {
+        source: root.icon;
+        size: root.icon-size;
+        tint: root.fg;
+    }
+}
+
+// .ws-item-count: the project count of a workspace (title: "5 project folders, archive
+// included"). A press on it belongs to the row (`clicked`).
+export component CountChip {
+    in property <int> count;
+    callback clicked();
+    out property <bool> hovered: ta.has-hover;
+    min-width: 24px;
+    preferred-width: max(24px, label.preferred-width + 16px);
+    height: 20px;
+    Rectangle {
+        border-radius: self.height / 2;
+        background: Theme.bg-sunken;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+    }
+    label := Text {
+        text: root.count;
+        font-size: 11px;
+        font-weight: 600;
+        color: Theme.text-secondary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    TipTrigger {
+        text: root.count + " project folder" + (root.count == 1 ? "" : "s") + ", archive included";
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+    }
+}
+
+// .recent-remove / .ws-item-remove: a 24 px × that turns red on hover. Its row decides when
+// it shows (`shown`: opacity 1, else `rest` opacity).
+export component RemoveButton {
+    in property <bool> shown;
+    in property <float> rest: 0;
+    in property <length> icon-size: 14px;
+    in property <string> tooltip;
+    callback clicked();
+    out property <bool> hovered: ta.has-hover;
+    width: 24px;
+    height: 24px;
+    opacity: (root.shown || (fs.has-focus && FocusState.keyboard)) ? 1 : root.rest;
+    animate opacity { duration: Theme.dur-fast; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.tooltip;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        border-radius: Theme.r-sm;
+        background: ta.has-hover ? Theme.danger-soft : transparent;
+        animate background { duration: Theme.dur-fast; }
+    }
+    Icon {
+        source: Icons.x;
+        size: root.icon-size;
+        tint: ta.has-hover ? Theme.danger : Theme.text-muted;
+        tint-duration: Theme.dur-fast;
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: fs.has-focus && FocusState.keyboard;
+        radius: Theme.r-sm;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    TipTrigger {
+        text: root.tooltip;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+    }
+}

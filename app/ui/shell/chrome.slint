@@ -1,0 +1,307 @@
+// The frameless window's chrome: TitleBar.tsx (WindowControls, TitleBar, Frame) and the
+// workspace screen's top bar (WorkspaceScreen.tsx <header className="topbar">).
+// Owned by the foundation. Both bars publish their no-drag ranges to Caption, so
+// src/frame.rs can make the rest of the bar the window's caption.
+import { Theme, Ease, Icons, Icon, Preview, TipTrigger, SearchField, ScrollArea } from "../kit/kit.slint";
+import { App, Caption, Span } from "app.slint";
+import { UpdateButton } from "../areas/start/update.slint";
+import { WorkspaceSwitcherButton } from "../areas/start/workspace-switcher.slint";
+
+// One caption button (.winctl button): 46 px wide, 10 px glyph.
+component WinButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> close;
+    in property <string> tooltip;
+    in property <Preview> preview: Preview.none;
+    callback clicked();
+    property <bool> hovered: ta.has-hover || root.preview == Preview.hover || root.preview == Preview.active;
+    property <bool> pressed: ta.pressed || root.preview == Preview.active;
+    width: 46px;
+    background: root.pressed ? (root.close ? Theme.win-close-active : Theme.bg-active)
+        : root.hovered ? (root.close ? Theme.win-close-hover : Theme.bg-hover) : transparent;
+    animate background { duration: Theme.d90; easing: Ease.out; }
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.tooltip;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Icon {
+        source: root.icon;
+        size: 10px;
+        tint: root.close && root.hovered ? #ffffff : root.hovered ? Theme.text : Theme.text-secondary;
+        tint-duration: Theme.d90;
+    }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+    TipTrigger {
+        text: root.tooltip;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+    }
+}
+
+// <WindowControls />: minimize, maximize / restore, close.
+export component WindowControls {
+    in property <Preview> preview-min: Preview.none;
+    in property <Preview> preview-max: Preview.none;
+    in property <Preview> preview-close: Preview.none;
+    width: 3 * 46px;
+    HorizontalLayout {
+        WinButton {
+            icon: Icons.win-min;
+            tooltip: "Minimize";
+            preview: root.preview-min;
+            clicked => {
+                App.minimize();
+            }
+        }
+        WinButton {
+            icon: App.win-maximized ? Icons.win-restore : Icons.win-max;
+            tooltip: App.win-maximized ? "Restore" : "Maximize";
+            preview: root.preview-max;
+            clicked => {
+                App.toggle-maximize();
+            }
+        }
+        WinButton {
+            icon: Icons.win-close;
+            close: true;
+            tooltip: "Close";
+            preview: root.preview-close;
+            clicked => {
+                App.close-window();
+            }
+        }
+    }
+}
+
+// <TitleBar brand>: the 38 px bar of the start screens. Brand (HangarMark + "Hangar"),
+// space to drag, the Update button and the window controls.
+export component TitleBar {
+    in property <bool> brand: true;
+    height: 38px;
+    property <[Span]> spans: [{ start: update.absolute-position.x, end: update.absolute-position.x + update.width }];
+    changed spans => {
+        Caption.no-drag = self.spans;
+    }
+    changed width => {
+        Caption.controls-start = controls.absolute-position.x;
+    }
+    init => {
+        Caption.height = root.height;
+        Caption.no-drag = root.spans;
+        Caption.controls-start = controls.absolute-position.x;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        if root.brand: HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.hangar-mark;
+                    size: 16px;
+                    tint: Theme.accent;
+                }
+            }
+            Text {
+                text: "Hangar";
+                font-size: 12.5px;
+                font-weight: 600;
+                letter-spacing: -0.125px; // -0.01em
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            update := UpdateButton { }
+        }
+        // .winctl { margin-left: 4px }
+        Rectangle {
+            width: 4px;
+        }
+        controls := WindowControls { }
+    }
+}
+
+// <Frame brand>: a full-window start screen: TitleBar on top, a scrolling body under it
+// (scrollbar-gutter: stable both-edges). Children are the body's content, centred like
+// .center-screen (28 px padding) when `center` is set.
+export component Frame {
+    in property <bool> brand: true;
+    in property <bool> center: true;
+    // The landing page paints its own background (glows): set false and draw it.
+    in property <brush> body-background: Theme.bg-app;
+    Rectangle {
+        background: root.body-background;
+    }
+    VerticalLayout {
+        TitleBar {
+            brand: root.brand;
+        }
+        body := ScrollArea {
+            vertical-stretch: 1;
+            gutter-both: true;
+            content-height: max(self.height, content.preferred-height);
+            content := VerticalLayout {
+                x: body.inner-x;
+                width: body.inner-width;
+                height: max(self.preferred-height, body.height);
+                padding: root.center ? 28px : 0;
+                alignment: root.center ? LayoutAlignment.center : LayoutAlignment.start;
+                HorizontalLayout {
+                    alignment: root.center ? LayoutAlignment.center : LayoutAlignment.stretch;
+                    @children
+                }
+            }
+        }
+    }
+}
+
+// The workspace screen's 42 px top bar: brand, "/", workspace switcher | search | Update,
+// window controls. Columns: minmax(180px, 1fr) minmax(200px, 340px) minmax(160px, 1fr),
+// gap 12, padding-left 12. The search is the workspace area's: bind `search` and
+// `search-edited`; Ctrl+F calls `focus-search()`.
+export component TopBar {
+    in-out property <string> search;
+    callback search-edited(string);
+    callback search-escaped();
+    public function focus-search() {
+        search-box.focus();
+        search-box.select-all();
+    }
+    height: 42px;
+    // grid: left and right tracks share what the centre's 340 px leaves
+    property <length> side: (root.width - 12px - 24px - 340px) / 2;
+    property <length> center-w: clamp(root.width - 12px - 24px - 180px - 160px, 200px, 340px);
+    property <length> left-w: max(180px, (root.width - 12px - 24px - root.center-w) / 2);
+    property <[Span]> spans: [
+        { start: switcher.absolute-position.x, end: switcher.absolute-position.x + switcher.width },
+        { start: search-box.absolute-position.x, end: search-box.absolute-position.x + search-box.width },
+        { start: update.absolute-position.x, end: update.absolute-position.x + update.width },
+    ];
+    changed spans => {
+        Caption.no-drag = self.spans;
+    }
+    changed width => {
+        Caption.controls-start = controls.absolute-position.x;
+    }
+    init => {
+        Caption.height = root.height;
+        Caption.no-drag = root.spans;
+        Caption.controls-start = controls.absolute-position.x;
+    }
+    Rectangle {
+        background: Theme.bg-app;
+    }
+    // .topbar-left: brand / switcher
+    HorizontalLayout {
+        x: 12px;
+        width: root.left-w;
+        spacing: 6px;
+        alignment: start;
+        // .brand: logo tile + "Hangar"
+        HorizontalLayout {
+            spacing: 7px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: 7px;
+                    background: @linear-gradient(155deg, Theme.logo-top 0%, Theme.accent-solid 100%);
+                    drop-shadow-offset-y: 2px;
+                    drop-shadow-blur: 6px;
+                    drop-shadow-color: Theme.accent-solid-glow;
+                    // inset 0 1px 0 rgba(255, 255, 255, .28)
+                    Rectangle {
+                        x: 3px;
+                        y: 0;
+                        width: parent.width - 6px;
+                        height: 1px;
+                        background: rgba(255, 255, 255, 0.28);
+                    }
+                    Icon {
+                        source: Icons.hangar-mark;
+                        size: 15px;
+                        tint: #ffffff;
+                    }
+                }
+            }
+            Text {
+                text: "Hangar";
+                font-family: Theme.font-display;
+                font-size: 13px;
+                font-weight: 700;
+                letter-spacing: -0.26px; // -0.02em
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+        }
+        // .topbar-slash (margin: 0 1px)
+        HorizontalLayout {
+            padding-left: 1px;
+            padding-right: 1px;
+            Text {
+                text: "/";
+                font-size: 14px;
+                font-weight: 300;
+                color: Theme.text-muted;
+                opacity: 0.62;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            switcher := WorkspaceSwitcherButton { }
+        }
+    }
+    // .topbar-center
+    search-box := SearchField {
+        x: 12px + root.left-w + 12px;
+        y: (root.height - self.height) / 2;
+        width: root.center-w;
+        compact: true;
+        placeholder: "Search projects…";
+        label: "Search projects";
+        kbd: "Ctrl+F";
+        text <=> root.search;
+        edited(t) => {
+            root.search-edited(t);
+        }
+        escaped => {
+            root.search-escaped();
+        }
+    }
+    // .topbar-right
+    HorizontalLayout {
+        x: root.width - self.width;
+        width: self.preferred-width;
+        height: root.height - 1px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            update := UpdateButton { }
+        }
+        // .winctl { margin-left: 4px } on top of the 4 px gap
+        Rectangle {
+            width: 0px;
+        }
+        controls := WindowControls { }
+    }
+    // border-bottom
+    Rectangle {
+        y: root.height - 1px;
+        height: 1px;
+        background: Theme.border;
+    }
+}

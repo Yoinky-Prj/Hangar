@@ -1,0 +1,4 @@
+# rustc overflows its default stack on Slint's generated code for the larger .slint files
+# (STATUS_STACK_BUFFER_OVERRUN). Give its threads 64 MB.
+[env]
+RUST_MIN_STACK = "67108864"

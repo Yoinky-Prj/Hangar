@@ -1,0 +1,569 @@
+//! What React derives while rendering (WorkspaceScreen's `shown`, ProjectList's rows, the
+//! Sidebar's counts, the panels' props), computed from the area's state into WorkspaceApi.
+//!
+//! Slint compares models by identity, so the converted structs are cached (statuses and
+//! submodules once per load, projects once per list change) and a row is only written back
+//! when something in it changed: rows keep their hover state while statuses stream in.
+
+use std::collections::HashMap;
+
+use hangar_core as core;
+use slint::{ComponentHandle, Model, ModelRc};
+
+use super::{State, Ws};
+use crate::convert;
+use crate::ui::{
+    self, AttentionRow, CatToggle, DetailKind, DetailView, ListRow, RowKind, Section, Sort, StatusState, SubIssues, SubItem, ViewCounts, ViewKind,
+    ViewRef, WorkspaceApi,
+};
+
+type Project = core::workspace::ProjectEntry;
+type GitStatus = core::git::GitStatus;
+type SubmoduleInfo = core::git::SubmoduleInfo;
+
+// ---------------------------------------------------------------- Sidebar.tsx
+
+/// viewFilter(v)
+pub fn in_view(p: &Project, v: &ViewRef) -> bool {
+    use core::meta::Section as S;
+    match v.kind {
+        ViewKind::All => p.section != S::Archive,
+        ViewKind::Section => convert::section(p.section) == v.section,
+        ViewKind::Category => p.section != S::Archive && p.meta.as_ref().is_some_and(|m| m.categories.iter().any(|c| c.as_str() == v.category.as_str())),
+        ViewKind::Unmanaged => !p.managed,
+    }
+}
+
+/// viewLabel(v, categories)
+pub fn view_label(v: &ViewRef, cats: &[core::workspace::Category]) -> String {
+    match v.kind {
+        ViewKind::All => "All active".into(),
+        ViewKind::Section => section_label(v.section).into(),
+        ViewKind::Category => cats.iter().find(|c| c.id == v.category.as_str()).map(|c| c.name.clone()).unwrap_or("Category".into()),
+        ViewKind::Unmanaged => "Not managed yet".into(),
+    }
+}
+
+/// WorkspaceScreen viewTitle(v): the view title's tooltip (its folder when it is one).
+pub fn view_title(v: &ViewRef, root: &str) -> String {
+    let sep = if root.contains('\\') { "\\" } else { "/" };
+    let dir = |name: &str| format!("{}{sep}{name}", root.trim_end_matches(['\\', '/']));
+    match v.kind {
+        ViewKind::Section => dir(match v.section {
+            Section::Projects => "Projects",
+            Section::Reference => "Reference",
+            Section::Archive => ".archive",
+        }),
+        ViewKind::All => format!("Projects and Reference in {root}"),
+        ViewKind::Category => "A category: a tag on projects, not a folder".into(),
+        ViewKind::Unmanaged => "Folders in this workspace without Hangar metadata".into(),
+    }
+}
+
+/// SECTION_LABEL
+pub fn section_label(s: Section) -> &'static str {
+    match s {
+        Section::Projects => "Projects",
+        Section::Reference => "Reference",
+        Section::Archive => "Archive",
+    }
+}
+
+// ---------------------------------------------------------------- util.ts
+
+/// projectTitle(p)
+pub fn title(p: &Project) -> String {
+    convert::project_titles(p).0
+}
+
+/// sortByName: localeCompare with sensitivity "base" (case-insensitive), stable.
+pub fn sort_by_name(list: &mut [Project]) {
+    list.sort_by_cached_key(|p| title(p).to_lowercase());
+}
+
+/// activityOf(p, s): the last commit, else the folder's modified time (ms).
+fn activity_of(p: &Project, s: Option<&GitStatus>) -> i64 {
+    s.and_then(|s| s.last_commit.as_ref()).and_then(|c| c.time).or(p.modified).map(|t| t.timestamp_millis()).unwrap_or(0)
+}
+
+fn when_of(p: &Project, s: Option<&GitStatus>) -> String {
+    s.and_then(|s| s.last_commit.as_ref()).and_then(|c| c.time).or(p.modified).map(|t| t.to_rfc3339()).unwrap_or_default()
+}
+
+fn iso(t: &Option<chrono::DateTime<chrono::Utc>>) -> String {
+    t.map(|t| t.to_rfc3339()).unwrap_or_default()
+}
+
+/// relTime of an optional time
+pub fn ago(t: &Option<chrono::DateTime<chrono::Utc>>) -> String {
+    convert::rel_time(&iso(t))
+}
+
+/// fmtDate(iso): `toLocaleString()` in en-US, as WebView2 shows it ("11/27/2026, 3:25:54 PM").
+pub fn fmt_date(t: &chrono::DateTime<chrono::Utc>) -> String {
+    let l = t.with_timezone(&chrono::Local);
+    l.format("%-m/%-d/%Y, %-I:%M:%S\u{202f}%p").to_string()
+}
+
+/// util.ts subIssues(list) (None for no list or an empty one)
+pub fn sub_issues(list: Option<&Vec<SubmoduleInfo>>) -> Option<SubIssues> {
+    let list = list.filter(|l| !l.is_empty())?;
+    let mut r = SubIssues { total: list.len() as i32, ..Default::default() };
+    for s in list {
+        if !s.initialized {
+            r.missing += 1;
+            continue;
+        }
+        if s.moved {
+            r.moved += 1;
+        }
+        if s.status.as_ref().is_some_and(|s| convert::uncommitted(s) > 0) {
+            r.changed += 1;
+        }
+        if s.status.as_ref().is_some_and(|s| s.unpushed > 0) {
+            r.unpushed += 1;
+        }
+    }
+    Some(r)
+}
+
+pub fn has_sub_issues(i: &Option<SubIssues>) -> bool {
+    i.as_ref().is_some_and(|i| i.changed + i.unpushed + i.moved + i.missing > 0)
+}
+
+/// DetailPanel.tsx pullBlocker(s)
+pub fn pull_blocker(s: Option<&GitStatus>) -> Option<String> {
+    let Some(s) = s else { return Some("Reading repo…".into()) };
+    if s.remotes.is_empty() {
+        return Some("This repo has no remote.".into());
+    }
+    if s.unborn {
+        return Some("This repo has no commits yet.".into());
+    }
+    if s.detached {
+        return Some("Detached HEAD: put it on a branch first.".into());
+    }
+    if s.upstream.is_none() {
+        return Some(format!("{} has no upstream branch.", s.branch.as_deref().unwrap_or("This branch")));
+    }
+    None
+}
+
+/// ProjectList.tsx headLabel(s, commit)
+fn head_label(s: Option<&GitStatus>, commit: Option<&str>) -> String {
+    let Some(s) = s else { return String::new() };
+    if let Some(b) = &s.branch {
+        return format!(" · {b}");
+    }
+    if s.detached {
+        return match commit {
+            Some(c) => format!(" · @ {c}"),
+            None => " · detached".into(),
+        };
+    }
+    String::new()
+}
+
+/// DetailPanel.tsx subSummary(sm)
+fn sub_summary(sm: &SubmoduleInfo) -> String {
+    if !sm.initialized {
+        return "not checked out".into();
+    }
+    let Some(s) = &sm.status else { return "can't read".into() };
+    let n = convert::uncommitted(s);
+    let head = match (&s.branch, s.detached) {
+        (Some(b), _) => b.clone(),
+        (None, true) => format!("detached @ {}", sm.checked_out.as_deref().unwrap_or("?")),
+        _ => String::new(),
+    };
+    let parts = [
+        head,
+        if n > 0 { format!("{n} changed") } else { String::new() },
+        if s.unpushed > 0 { format!("{} unpushed", s.unpushed) } else { String::new() },
+        if sm.moved { "moved".into() } else { String::new() },
+    ];
+    parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" · ")
+}
+
+/// The "subs" pill of StatusBadges: its title, and whether it is warn.
+fn subs_pill(i: &Option<SubIssues>) -> (String, bool) {
+    let Some(i) = i else { return (String::new(), false) };
+    let mut parts = Vec::new();
+    if i.changed > 0 {
+        parts.push(format!("{} changed", i.changed));
+    }
+    if i.unpushed > 0 {
+        parts.push(format!("{} unpushed", i.unpushed));
+    }
+    if i.moved > 0 {
+        parts.push(format!("{} moved", i.moved));
+    }
+    if i.missing > 0 {
+        parts.push(format!("{} not checked out", i.missing));
+    }
+    if parts.is_empty() {
+        return (String::new(), false);
+    }
+    (format!("Submodules: {}", parts.join(" · ")), i.changed > 0 || i.unpushed > 0)
+}
+
+/// repoWebUrl(r)
+pub fn repo_web_url(r: &core::naming::RepoRef) -> String {
+    format!("https://{}/{}/{}", r.host, r.owner, r.repo)
+}
+
+// ---------------------------------------------------------------- caches
+
+/// The converted form of a project, a status or a submodule list, made once per change.
+#[derive(Default)]
+pub struct Cache {
+    projects: HashMap<String, ui::ProjectEntry>,
+    project_src: HashMap<String, String>,
+    cats: HashMap<String, (Vec<ui::Category>, [ModelRc<ui::Category>; 3])>,
+    counts_cats: (Vec<i32>, ModelRc<i32>),
+    detail_cats: (Vec<CatToggle>, ModelRc<CatToggle>),
+    detail_subs: (Vec<SubItem>, ModelRc<SubItem>),
+    attention: Vec<AttentionRow>,
+}
+
+impl Cache {
+    fn project(&mut self, p: &Project) -> ui::ProjectEntry {
+        let src = format!("{p:?}");
+        if self.project_src.get(&p.path) != Some(&src) {
+            self.projects.insert(p.path.clone(), convert::project(p));
+            self.project_src.insert(p.path.clone(), src);
+        }
+        self.projects[&p.path].clone()
+    }
+
+    /// The row's categories, its first 2 (chips) and first 4 (dots), as stable models.
+    fn cats(&mut self, key: &str, list: Vec<ui::Category>) -> [ModelRc<ui::Category>; 3] {
+        if let Some((prev, models)) = self.cats.get(key)
+            && *prev == list
+        {
+            return models.clone();
+        }
+        let models = [
+            convert::model(list.clone()),
+            convert::model(list.iter().take(2).cloned().collect()),
+            convert::model(list.iter().take(4).cloned().collect()),
+        ];
+        self.cats.insert(key.to_string(), (list, models.clone()));
+        models
+    }
+}
+
+fn stable<T: Clone + PartialEq + 'static>(slot: &mut (Vec<T>, ModelRc<T>), v: Vec<T>) -> ModelRc<T> {
+    if slot.0 != v || slot.1.row_count() != v.len() {
+        slot.1 = convert::model(v.clone());
+        slot.0 = v;
+    }
+    slot.1.clone()
+}
+
+// ---------------------------------------------------------------- rows
+
+fn status_parts(st: &State, path: &str) -> (StatusState, ui::GitStatus, Option<GitStatus>) {
+    match st.statuses.get(path) {
+        None => (StatusState::Loading, ui::GitStatus::default(), None),
+        Some(slot) => match &slot.core {
+            Some(s) => (StatusState::Ok, slot.ui.clone(), Some(s.clone())),
+            None => (StatusState::Failed, ui::GitStatus::default(), None),
+        },
+    }
+}
+
+fn project_row(st: &mut State, p: &Project, cats: &[core::workspace::Category]) -> ListRow {
+    let (state, ui_status, status) = status_parts(st, &p.path);
+    let subs = st.subs.get(&p.path).and_then(|s| s.as_ref()).map(|v| v.iter().map(|s| s.core.clone()).collect::<Vec<_>>());
+    let issues = sub_issues(subs.as_ref());
+    let (subs_title, subs_warn) = subs_pill(&issues);
+    let own: Vec<ui::Category> = p
+        .meta
+        .as_ref()
+        .map(|m| m.categories.iter().filter_map(|id| cats.iter().find(|c| &c.id == id)).map(convert::category).collect())
+        .unwrap_or_default();
+    let more = own.len().saturating_sub(2);
+    let more_title = own.iter().skip(2).map(|c| c.name.to_string()).collect::<Vec<_>>().join(", ");
+    let [all, chips, dots] = st.cache.cats(&p.path, own);
+    let project = st.cache.project(p);
+    ListRow {
+        kind: RowKind::Project,
+        key: p.path.clone().into(),
+        project,
+        sub: Default::default(),
+        status_state: state,
+        has_subs: status.as_ref().is_some_and(|s| s.submodules > 0),
+        expanded: st.expanded.contains(&p.path),
+        sub_issues: issues.unwrap_or_default(),
+        subs_title: subs_title.into(),
+        subs_warn,
+        categories: all,
+        chips,
+        dots,
+        more: more as i32,
+        more_title: more_title.into(),
+        activity: convert::rel_time(&when_of(p, status.as_ref())).into(),
+        when: when_of(p, status.as_ref()).into(),
+        commit_ago: status.as_ref().map(|s| ago(&s.last_commit.as_ref().and_then(|c| c.time))).unwrap_or_default().into(),
+        sub_where: Default::default(),
+        sub_head: Default::default(),
+        busy: st.busy.get(&p.path).copied().unwrap_or("").into(),
+        status: ui_status,
+    }
+}
+
+fn sub_row(st: &mut State, parent: &Project, sm: &super::Sub) -> ListRow {
+    let core = &sm.core;
+    let s = core.status.as_ref();
+    let where_ = match (&core.remote, &core.url) {
+        (Some(r), _) => format!("{}/{}", r.owner, r.repo),
+        (None, Some(u)) => u.clone(),
+        _ => "submodule".into(),
+    };
+    let project = st.cache.project(parent);
+    ListRow {
+        kind: RowKind::Sub,
+        key: core.abs_path.clone().into(),
+        project,
+        sub: sm.ui.clone(),
+        status_state: if s.is_some() { StatusState::Ok } else { StatusState::Failed },
+        status: sm.ui.status.clone(),
+        activity: s.map(|s| ago(&s.last_commit.as_ref().and_then(|c| c.time))).unwrap_or_default().into(),
+        commit_ago: s.map(|s| ago(&s.last_commit.as_ref().and_then(|c| c.time))).unwrap_or_default().into(),
+        sub_where: where_.into(),
+        sub_head: head_label(s, core.checked_out.as_deref()).into(),
+        busy: st.busy.get(&core.abs_path).copied().unwrap_or("").into(),
+        ..Default::default()
+    }
+}
+
+/// WorkspaceScreen's `shown`: the view, filtered by the search, sorted.
+pub fn shown(st: &State, projects: &[Project], view: &ViewRef, q: &str, sort: Sort, cats: &[core::workspace::Category]) -> Vec<Project> {
+    let mut list: Vec<Project> = projects.iter().filter(|p| in_view(p, view)).cloned().collect();
+    if !q.is_empty() {
+        let cat_name: HashMap<&str, String> = cats.iter().map(|c| (c.id.as_str(), c.name.to_lowercase())).collect();
+        list.retain(|p| {
+            let mut hay = vec![title(p), p.folder.clone()];
+            if let Some(r) = p.meta.as_ref().and_then(|m| m.source.remote.as_ref()) {
+                hay.push(format!("{}/{}", r.owner, r.repo));
+            }
+            for id in p.meta.as_ref().map(|m| m.categories.as_slice()).unwrap_or(&[]) {
+                hay.push(cat_name.get(id.as_str()).cloned().unwrap_or_default());
+            }
+            if let Some(Some(subs)) = st.subs.get(&p.path) {
+                hay.extend(subs.iter().map(|s| s.core.path.clone()));
+            }
+            hay.join(" ").to_lowercase().contains(q)
+        });
+    }
+    match sort {
+        Sort::Activity => {
+            let act = |p: &Project| activity_of(p, st.statuses.get(&p.path).and_then(|s| s.core.as_ref()));
+            list.sort_by_key(|p| std::cmp::Reverse(act(p)));
+        }
+        Sort::Name => sort_by_name(&mut list),
+    }
+    list
+}
+
+/// The visible rows: each shown project, then its submodules when expanded.
+pub fn rows(st: &mut State, shown: &[Project], cats: &[core::workspace::Category]) -> Vec<ListRow> {
+    let mut out = Vec::new();
+    for p in shown {
+        out.push(project_row(st, p, cats));
+        if st.expanded.contains(&p.path) {
+            let subs: Vec<super::Sub> = st.subs.get(&p.path).and_then(|s| s.clone()).unwrap_or_default();
+            for sm in &subs {
+                out.push(sub_row(st, p, sm));
+            }
+        }
+    }
+    out
+}
+
+/// Recompute everything the screen shows from the state.
+pub fn refresh(ws: &Ws) {
+    let Some(ctx) = ws.ctx.upgrade() else { return };
+    let Some(app) = ctx.app() else { return };
+    let Some(wsv) = ctx.workspace() else { return };
+    let api = app.global::<WorkspaceApi>();
+    let projects = ctx.projects();
+    let cats = &wsv.config.categories;
+    let view = api.get_view();
+    let q = api.get_search().trim().to_lowercase();
+    let sort = api.get_sort();
+    let mut st = ws.st.borrow_mut();
+    let st = &mut *st;
+
+    // ---- the list ----
+    let shown = shown(st, &projects, &view, &q, sort, cats);
+    let total = projects.iter().filter(|p| in_view(p, &view)).count();
+    let any_cats = shown.iter().any(|p| p.meta.as_ref().is_some_and(|m| m.categories.iter().any(|id| cats.iter().any(|c| &c.id == id))));
+    let rows = rows(st, &shown, cats);
+    st.row_keys = rows.iter().map(|r| (r.key.to_string(), r.kind == RowKind::Sub, r.project.path.to_string(), r.has_subs)).collect();
+    update_model(&ws.rows, rows);
+    api.set_shown_count(shown.len() as i32);
+    api.set_total_in_view(total as i32);
+    api.set_any_cats(any_cats);
+    api.set_search_q(api.get_search().trim().into());
+    api.set_view_label(view_label(&view, cats).into());
+    api.set_view_tooltip(view_title(&view, &wsv.root).into());
+    if view.kind == ViewKind::Category {
+        api.set_view_color(cats.iter().find(|c| c.id == view.category.as_str()).map(|c| convert::hex_color(&c.color)).unwrap_or(convert::hex_color("#2563eb")));
+    }
+    api.set_loading(st.loading);
+    api.set_bulk_kind(st.bulk.as_ref().map(|b| b.kind).unwrap_or("").into());
+    api.set_bulk_done(st.bulk.as_ref().map(|b| b.done as i32).unwrap_or(0));
+    api.set_bulk_total(st.bulk.as_ref().map(|b| b.total as i32).unwrap_or(0));
+
+    // ---- Sidebar counts ----
+    use core::meta::Section as S;
+    let count = |f: &dyn Fn(&Project) -> bool| projects.iter().filter(|p| f(p)).count() as i32;
+    let per_cat: Vec<i32> = cats.iter().map(|c| count(&|p| p.section != S::Archive && p.meta.as_ref().is_some_and(|m| m.categories.contains(&c.id)))).collect();
+    let counts = ViewCounts {
+        projects: count(&|p| p.section == S::Projects),
+        reference: count(&|p| p.section == S::Reference),
+        archive: count(&|p| p.section == S::Archive),
+        all: count(&|p| p.section != S::Archive),
+        unmanaged: count(&|p| !p.managed),
+        categories: stable(&mut st.cache.counts_cats, per_cat),
+    };
+    if api.get_counts() != counts {
+        api.set_counts(counts);
+    }
+
+    // ---- the right panel ----
+    let selected = api.get_selected().to_string();
+    let selected_project = projects.iter().find(|p| p.path == selected);
+    let selected_sub = if selected.is_empty() || selected_project.is_some() {
+        None
+    } else {
+        projects.iter().find_map(|p| st.subs.get(&p.path).and_then(|s| s.as_ref()).and_then(|l| l.iter().find(|s| s.core.abs_path == selected).map(|s| (p.clone(), s.clone()))))
+    };
+    if let Some(p) = selected_project {
+        let row = project_row(st, p, cats);
+        let meta = p.meta.as_ref();
+        let own: Vec<&String> = meta.map(|m| m.categories.iter().collect()).unwrap_or_default();
+        let cat_toggles: Vec<CatToggle> = cats
+            .iter()
+            .map(|c| CatToggle { id: c.id.clone().into(), name: c.name.clone().into(), color: convert::hex_color(&c.color), on: own.contains(&&c.id) })
+            .collect();
+        let subs = st.subs.get(&p.path);
+        let (subs_state, items, any_detached) = match subs {
+            None => (StatusState::Loading, Vec::new(), false),
+            Some(None) => (StatusState::Failed, Vec::new(), false),
+            Some(Some(list)) => (
+                StatusState::Ok,
+                list.iter()
+                    .map(|s| SubItem {
+                        key: s.core.abs_path.clone().into(),
+                        path: s.core.path.clone().into(),
+                        summary: sub_summary(&s.core).into(),
+                        dirty: s.core.initialized && s.core.status.as_ref().is_some_and(|st| convert::uncommitted(st) > 0 || st.unpushed > 0),
+                    })
+                    .collect(),
+                list.iter().any(|s| s.core.initialized && s.core.status.as_ref().is_some_and(|st| st.detached)),
+            ),
+        };
+        let core_subs = subs.and_then(|s| s.as_ref()).map(|v| v.iter().map(|s| s.core.clone()).collect::<Vec<_>>());
+        let view = DetailView {
+            short_path: convert::short_path(&p.path, 36).into(),
+            added: meta.map(|m| fmt_date(&m.created_at)).unwrap_or_default().into(),
+            archived: meta.and_then(|m| m.archived_at.as_ref()).map(fmt_date).unwrap_or_default().into(),
+            id8: meta.map(|m| m.id.chars().take(8).collect::<String>()).unwrap_or_default().into(),
+            sub_name: Default::default(),
+            sub_web_url: Default::default(),
+            cats: stable(&mut st.cache.detail_cats, cat_toggles),
+            subs_state,
+            subs: stable(&mut st.cache.detail_subs, items),
+            any_detached,
+            has_sub_issues: has_sub_issues(&sub_issues(core_subs.as_ref())),
+        };
+        set_detail(&api, DetailKind::Project, row, view);
+    } else if let Some((parent, sm)) = selected_sub {
+        let row = sub_row(st, &parent, &sm);
+        let view = DetailView {
+            short_path: convert::short_path(&sm.core.abs_path, 36).into(),
+            sub_name: sm.core.path.rsplit('/').next().unwrap_or(&sm.core.path).to_string().into(),
+            sub_web_url: sm.core.remote.as_ref().map(repo_web_url).unwrap_or_default().into(),
+            cats: stable(&mut st.cache.detail_cats, Vec::new()),
+            subs: stable(&mut st.cache.detail_subs, Vec::new()),
+            ..Default::default()
+        };
+        set_detail(&api, DetailKind::Sub, row, view);
+    } else {
+        api.set_detail(DetailKind::Summary);
+    }
+
+    // ---- Summary ----
+    let active: Vec<&Project> = projects.iter().filter(|p| p.section != S::Archive).collect();
+    let loading = active.iter().any(|p| p.is_git && !st.statuses.contains_key(&p.path));
+    let mut attention: Vec<(i64, AttentionRow)> = Vec::new();
+    for p in &active {
+        let s = st.statuses.get(&p.path).and_then(|s| s.core.as_ref());
+        let subs = st.subs.get(&p.path).and_then(|s| s.as_ref()).map(|v| v.iter().map(|s| s.core.clone()).collect::<Vec<_>>());
+        let si = sub_issues(subs.as_ref());
+        let dirty = s.is_some_and(|s| convert::uncommitted(s) > 0 || s.unpushed > 0);
+        if !dirty && !has_sub_issues(&si) {
+            continue;
+        }
+        let n = s.map(convert::uncommitted).unwrap_or(0);
+        let mut parts = Vec::new();
+        if n > 0 {
+            parts.push(format!("{n} changed"));
+        }
+        if let Some(s) = s.filter(|s| s.unpushed > 0) {
+            parts.push(if s.remotes.is_empty() { format!("{} local only", s.unpushed) } else { format!("{} unpushed", s.unpushed) });
+        }
+        if has_sub_issues(&si) {
+            parts.push("submodules".into());
+        }
+        let weight = s.map(|s| (s.unpushed + convert::uncommitted(s)) as i64).unwrap_or(0);
+        attention.push((weight, AttentionRow { key: p.path.clone().into(), title: title(p).into(), meta: parts.join(" · ").into() }));
+    }
+    attention.sort_by_key(|(w, _)| std::cmp::Reverse(*w));
+    let attention: Vec<AttentionRow> = attention.into_iter().map(|(_, a)| a).collect();
+    if st.cache.attention != attention || api.get_attention().row_count() != attention.len() {
+        api.set_attention(convert::model(attention.clone()));
+        st.cache.attention = attention;
+    }
+    api.set_attention_loading(loading);
+    api.set_ws_short_path(convert::short_path(&wsv.root, 36).into());
+}
+
+fn set_detail(api: &WorkspaceApi, kind: DetailKind, row: ListRow, view: DetailView) {
+    if api.get_detail_row() != row {
+        api.set_detail_row(row);
+    }
+    if api.get_detail_view() != view {
+        api.set_detail_view(view);
+    }
+    api.set_detail(kind);
+}
+
+/// Write `rows` into the list model: row by row when the keys are the same (only rows that
+/// changed), else the whole list.
+fn update_model(model: &slint::VecModel<ListRow>, rows: Vec<ListRow>) {
+    let same = model.row_count() == rows.len() && rows.iter().enumerate().all(|(i, r)| model.row_data(i).is_some_and(|m| m.key == r.key && m.kind == r.kind));
+    if same {
+        for (i, r) in rows.into_iter().enumerate() {
+            if model.row_data(i).as_ref() != Some(&r) {
+                model.set_row_data(i, r);
+            }
+        }
+    } else {
+        model.set_vec(rows);
+    }
+}
+
+/// The key of the row before / after `key` in the list, for the arrow keys.
+pub fn key_at(keys: &[(String, bool, String, bool)], selected: &str, delta: i32) -> Option<String> {
+    if keys.is_empty() {
+        return None;
+    }
+    let i = keys.iter().position(|k| k.0 == selected).map(|i| i as i32).unwrap_or(-1);
+    let j = if delta > 0 { (i + 1).min(keys.len() as i32 - 1) } else { (i - 1).max(0) };
+    keys.get(j as usize).map(|k| k.0.clone())
+}
+

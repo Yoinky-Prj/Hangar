@@ -1,0 +1,181 @@
+// Interface of the "start" area: StartScreens.tsx (Splash, StartError, EnvBlocker,
+// WorkspacePicker), WorkspaceSwitcher.tsx, WorkspaceSetup.tsx, Update.tsx (UpdateButton,
+// UpdateDialog, MarkdownNotes, AboutTab) and CloseGuard.tsx. Rust side: src/areas/start/.
+//
+// Data in, callbacks out. Each global replaces one React component's props and state; the
+// comments name the React prop or state each member stands for.
+import { Rect } from "../../kit/kit.slint";
+import { WorkspaceSummary, FolderInspection } from "../../api/types.slint";
+
+// ---------------------------------------------------------------- helpers (util.ts)
+
+// One run of text in a release-notes block: plain, **bold** or `code`.
+export struct NoteSpan {
+    text: string,
+    bold: bool,
+    code: bool,
+}
+
+// A word: the spans between two spaces (they stay together when a line wraps).
+export struct NoteWord {
+    spans: [NoteSpan],
+}
+
+// One block of MarkdownNotes: "h4", "p" or "li" (a bullet). `gap-before` is the collapsed
+// CSS margin above it (.md-notes h4 / p / ul / li margins); `gap-after` is only used by the
+// last block.
+export struct NoteBlock {
+    kind: string,
+    words: [NoteWord],
+    gap-before: length,
+    gap-after: length,
+}
+
+// util.ts and api.ts helpers, implemented in Rust (src/areas/start/util.rs). Pure, so they
+// can be used in bindings.
+export global StartUtil {
+    // shortPath(p, max)
+    pure callback short-path(string, int) -> string;
+    // baseName(p)
+    pure callback base-name(string) -> string;
+    // samePath(a, b)
+    pure callback same-path(string, string) -> bool;
+    // fmtShortDate(iso): "Nov 20, 2026" ("" for none)
+    pure callback short-date(string) -> string;
+    // fmtBytes(n)
+    pure callback fmt-bytes(float) -> string;
+    // MarkdownNotes: the blocks of a release-notes text.
+    pure callback parse-notes(string) -> [NoteBlock];
+    // An SVG path of a 1 px dashed rounded-rectangle outline (width, height, radius), as
+    // Chromium dashes `border: 1px dashed` (.recent-empty).
+    pure callback dash-path(float, float, float) -> string;
+}
+
+// ---------------------------------------------------------------- WorkspacePicker
+
+// WorkspacePicker({ settings, setSettings, onOpened }) and its state.
+export global PickerApi {
+    // useState<WorkspaceSummary[] | null>: false while list_workspaces runs.
+    in-out property <bool> list-loaded;
+    in-out property <[WorkspaceSummary]> list;
+    // A folder that isn't a workspace yet, waiting for "Create workspace" (pending).
+    in-out property <bool> has-pending;
+    in-out property <string> pending-path;
+    in-out property <FolderInspection> pending;
+    in-out property <bool> busy;
+    // consider(path): open a listed workspace, or ask to set the folder up.
+    callback consider(string);
+    // choose(): the folder picker, then consider().
+    callback choose();
+    // init(): create the pending workspace and open it.
+    callback init-pending();
+    callback cancel-pending();
+    // Remove a workspace from the list (forget_workspace).
+    callback forget(string);
+
+    // ---- the landing page's background (start.css .landing), drawn by Rust ----
+    // The two radial glows over the app background, already composited (opaque: the software
+    // renderer's blending rounds down, which leaves contour lines in faint gradients), each
+    // covering the part of the window it tints.
+    in-out property <image> glow-a;
+    in-out property <Rect> glow-a-rect;
+    in-out property <image> glow-b;
+    in-out property <Rect> glow-b-rect;
+    // Redraw the glows: window size, app background, the two glow colours with their alphas.
+    callback glows(length, length, color, color, float, color, float);
+    // The hero's floor grid (.landing-hero::before) at `grid-size`, already masked.
+    in-out property <image> grid;
+    // The hero's ::before box changed size (logical px): redraw `grid`.
+    callback grid-size(length, length);
+}
+
+// ---------------------------------------------------------------- WorkspaceSwitcher
+
+// WorkspaceSwitcher({ ws, setSettings, onOpen, onSetup }): the button in the top bar and its
+// popover. The button (in the shell's top bar) publishes its rectangle in `anchor`; the
+// popover is drawn at window level (main.slint), like React's portal.
+export global SwitcherApi {
+    in-out property <bool> open;
+    in-out property <Rect> anchor;
+    in-out property <bool> list-loaded;
+    // The full list (list_workspaces) and the filtered rows (shown).
+    in-out property <[WorkspaceSummary]> list;
+    in-out property <[WorkspaceSummary]> shown;
+    in-out property <string> query;
+    in-out property <int> cursor;
+    callback toggle();
+    callback query-changed(string);
+    callback move-cursor(int);
+    // pick(index into shown)
+    callback pick(int);
+    // "Add workspace…" (folder picker)
+    callback add();
+    // × on a row: forget_workspace(path)
+    callback remove(string);
+}
+
+// ---------------------------------------------------------------- WorkspaceSetupDialog
+
+// WorkspaceSetupDialog({ path, entryCount, onCreated, onClose }). Opened with
+// App.open-setup(path, entry-count).
+export global SetupApi {
+    in-out property <bool> open;
+    in-out property <string> path;
+    in-out property <int> entry-count;
+    in-out property <bool> busy;
+    callback create();
+    callback close();
+}
+
+// ---------------------------------------------------------------- updates
+
+// UpdateButton / UpdateDialog({ current, info, onClose }). The status is App.update;
+// App.open-update-dialog() opens the dialog.
+export enum UpdatePhase { ask, downloading, installing }
+
+export global UpdateApi {
+    in-out property <bool> dialog-open;
+    in-out property <UpdatePhase> phase: UpdatePhase.ask;
+    // update-progress: bytes done and total (-1 = unknown).
+    in-out property <float> done;
+    in-out property <float> total: -1;
+    in-out property <string> error;
+    // The running jobs' labels, joined with ", " (the "Still running" warning).
+    in-out property <string> running;
+    callback install();
+    callback close-dialog();
+}
+
+// AboutTab() (Settings > About): its state. The status itself is App.update.
+export global AboutApi {
+    in-out property <bool> checking;
+    in-out property <bool> up-to-date;
+    in-out property <string> error;
+    // shown: whose notes the changelog shows while an update waits ("new" | "installed").
+    in-out property <string> shown: "new";
+    // check(): check_for_update, then patch App.update's `available` (setAvailable).
+    callback check();
+    // "Open releases" (portable copies).
+    callback open-releases();
+    // Debug builds only (HANGAR_TEST_ABOUT=1): show the About tab in a stand-in for the
+    // Settings dialog over the start screen, until the settings area hosts it.
+    in-out property <bool> preview;
+}
+
+// ---------------------------------------------------------------- CloseGuard
+
+// CloseGuard(): asks before closing while App.jobs isn't empty.
+export global CloseGuardApi {
+    in-out property <bool> asking;
+    in-out property <bool> stopping;
+    // Some running job can be cancelled ("Cancel & close" shows).
+    in-out property <bool> cancellable;
+    // A clone or import runs: "A half-copied folder would be left in the workspace."
+    in-out property <bool> half-copied;
+    // "Close anyway" / "Close Hangar"
+    callback close-now();
+    // "Cancel & close": cancel every cancellable job, wait (up to 15 s), close.
+    callback cancel-and-close();
+    // "Keep working" / ×
+    callback keep-working();
+}

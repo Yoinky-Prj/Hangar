@@ -1,0 +1,23 @@
+<!doctype html>
+<!--
+  The React SettingsDialog (src/components/SettingsDialog.tsx) with the real stylesheets and a
+  mocked Tauri IPC, for side-by-side screenshots against the Slint dialog
+  (HANGAR_SETTINGS=<tab>,... in a debug build, see src/areas/settings/preview.rs).
+  Serve the repo with Vite (any port) and open
+    /app/ui/areas/settings/measure/settings-react.html?tab=github&account=device[&dark]
+  Parameters: tab, account (device | pat | error | out | loading), device (show a device code),
+  update (an update waits), root (the workspace folder shown), act (confirm-delete,
+  confirm-remove, dirty: forced clicks), empty (no categories).
+  measure/settings-shot.ps1 captures it with headless Chrome, as app/measure/react-shot.ps1.
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>React settings</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./settings-react.tsx"></script>
+  </body>
+</html>

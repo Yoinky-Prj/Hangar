@@ -1,0 +1,62 @@
+[package]
+name = "hangar"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Hangar: a workspace and project dashboard (Slint UI)"
+authors = ["Yoinky3000"]
+
+[[bin]]
+name = "hangar"
+path = "src/main.rs"
+
+[features]
+default = ["opengl"]
+# FemtoVG on OpenGL, selectable with HANGAR_RENDERER=femtovg. Without it the build is software-only.
+opengl = ["slint/renderer-femtovg"]
+
+[dependencies]
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-software",
+    "accessibility",
+    "unstable-winit-030",
+] }
+# Hangar's backend (no Cargo workspace during the migration: built into this target/).
+hangar-core = { path = "../crates/hangar-core" }
+# Runs hangar-core's async (network) calls and its blocking pool; see src/bridge.rs.
+tokio = { version = "1", features = ["rt-multi-thread"] }
+# Relative times (util.ts relTime); the same version hangar-core uses.
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+# Native folder picker (start screen, workspace switcher, Add project > Import).
+rfd = "0.17"
+
+[build-dependencies]
+slint-build = "1.19.1"
+embed-resource = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

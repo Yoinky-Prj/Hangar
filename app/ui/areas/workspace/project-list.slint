@@ -1,0 +1,730 @@
+// ProjectList.tsx: the sortable project table with submodule rows (workspace.css .list-head,
+// .list-body, .list-row, .cell-*), container-responsive at 540 px.
+import { Theme, Ease, Mix, Icons, Icon, TurnIcon, Button, ButtonKind, ScrollArea, EmptyState, CategoryChip, Dot, Pill, TipTrigger } from "../../kit/kit.slint";
+import { Category, StatusState } from "../../api/types.slint";
+import { ListRow, RowKind, Sort } from "api.slint";
+import { RowTip, TipPill, FixedPill, StatusBadges } from "common.slint";
+
+// The widths of the grid's tracks for a row (or the head) of content width `avail`.
+export struct Cols {
+    name: length,
+    cats: length,
+    status: length,
+    time: length,
+    gap: length,
+}
+
+// CSS grid track sizing for the three column sets of workspace.css:
+//   categories: minmax(170px, 2fr) minmax(110px, 1fr) minmax(150px, 1.4fr) 68px, gap 10
+//   .no-cats:   minmax(170px, 2.2fr) minmax(150px, 1.4fr) 68px, gap 10
+//   compact:    minmax(0, 1fr) minmax(104px, .62fr) 58px, gap 8 (container <= 540 px)
+// "Find the size of an fr": a track whose share is below its minimum is frozen at the minimum
+// and the rest is shared again. Plain lets only (see the kit's note on nested calls).
+global ListGrid {
+    public pure function cols(avail: length, cats: bool, compact: bool) -> Cols {
+        if compact {
+            let free = avail - 58px - 16px;
+            let fr = free / 1.62;
+            if fr * 0.62 >= 104px {
+                return { name: fr, cats: 0, status: fr * 0.62, time: 58px, gap: 8px };
+            }
+            return { name: max(0px, free - 104px), cats: 0, status: 104px, time: 58px, gap: 8px };
+        }
+        if !cats {
+            let free = avail - 68px - 20px;
+            let fr = free / 3.6;
+            if fr * 1.4 >= 150px {
+                return { name: fr * 2.2, cats: 0, status: fr * 1.4, time: 68px, gap: 10px };
+            }
+            return { name: max(170px, free - 150px), cats: 0, status: 150px, time: 68px, gap: 10px };
+        }
+        let free = avail - 68px - 30px;
+        let fr0 = free / 4.4;
+        if fr0 >= 110px {
+            return { name: fr0 * 2, cats: fr0, status: fr0 * 1.4, time: 68px, gap: 10px };
+        }
+        // Categories is the first to reach its minimum, then Status, then Name.
+        let fr1 = (free - 110px) / 3.4;
+        if fr1 * 1.4 >= 150px {
+            return { name: fr1 * 2, cats: 110px, status: fr1 * 1.4, time: 68px, gap: 10px };
+        }
+        let fr2 = (free - 260px) / 2;
+        return { name: max(170px, fr2 * 2), cats: 110px, status: 150px, time: 68px, gap: 10px };
+    }
+}
+
+// .list-head button: 11px caps, padding 3 6, hover text + bg-hover; sorted: text, accent arrow.
+component HeadButton {
+    in property <string> text;
+    in property <bool> sorted;
+    callback clicked();
+    property <bool> hovered: ta.has-hover;
+    height: 11px * 1.45 + 6px;
+    min-width: row.preferred-width;
+    preferred-width: row.preferred-width;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        border-radius: Theme.r-xs;
+        background: root.hovered ? Theme.bg-hover : transparent;
+        animate background { duration: Theme.dur-fast; }
+    }
+    row := HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+        alignment: start;
+        Text {
+            text: root.text;
+            font-size: 11px;
+            font-weight: 600;
+            letter-spacing: 0.33px;
+            color: root.sorted || root.hovered ? Theme.text : Theme.text-muted;
+            vertical-alignment: center;
+            animate color { duration: Theme.dur-fast; }
+        }
+        if root.sorted: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.arrow-down;
+                size: 12px;
+                tint: Theme.accent;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// .folder-label: "owner" (muted, shrinks first, down to 2.4em) + "/repo".
+component NameLabel {
+    in property <string> owner;
+    in property <string> name;
+    property <length> ow: root.owner == "" ? 0 : max(31.2px, owner-m.preferred-width);
+    property <length> rw: repo-m.preferred-width;
+    // as wide as its text, shrinking (the owner first) when the line is short
+    min-width: 0;
+    preferred-width: root.ow + root.rw;
+    max-width: root.ow + root.rw;
+    property <length> owner-w: root.owner == "" ? 0 : root.ow + root.rw <= root.width ? root.ow : max(31.2px, min(root.ow, root.width - root.rw));
+    owner-m := Text {
+        visible: false;
+        text: root.owner;
+        font-size: 13px;
+        font-weight: Theme.medium;
+    }
+    repo-m := Text {
+        visible: false;
+        text: (root.owner != "" ? "/" : "") + root.name;
+        font-size: 13px;
+        font-weight: 600;
+    }
+    if root.owner != "": Text {
+        x: 0;
+        width: root.owner-w;
+        height: root.height;
+        text: root.owner;
+        font-size: 13px;
+        font-weight: Theme.medium;
+        color: Theme.text-muted;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+    Text {
+        x: root.owner-w;
+        width: max(0px, root.width - root.owner-w);
+        height: root.height;
+        text: repo-m.text;
+        font-size: 13px;
+        font-weight: 600;
+        color: Theme.text;
+        overflow: elide;
+        vertical-alignment: center;
+    }
+}
+
+// <button className="twisty [open]">: 20 px, turns 90° (140 ms).
+component Twisty {
+    in property <bool> open;
+    callback toggle();
+    callback press(PointerEvent, length, length);
+    property <bool> hovered: ta.has-hover;
+    width: 20px;
+    height: 20px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.open ? "Hide submodules" : "Show submodules";
+    accessible-action-default => {
+        root.toggle();
+    }
+    Rectangle {
+        border-radius: Theme.r-xs;
+        background: root.hovered ? Theme.bg-active : transparent;
+        animate background { duration: Theme.dur-fast; }
+    }
+    TurnIcon {
+        frames: Icons.chevron-right-frames;
+        step: Icons.chevron-right-step;
+        turned: root.open;
+        duration: Theme.d140;
+        size: 14px;
+        tint: root.hovered ? Theme.text : root.open ? Theme.text-secondary : Theme.text-muted;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        // mousedown and dblclick stop here; the context menu still belongs to the row
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right {
+                root.press(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+        clicked => {
+            root.toggle();
+        }
+    }
+    TipTrigger {
+        text: root.open ? "Hide submodules" : "Show submodules";
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+    }
+}
+
+// One .list-row: a project, or (kind sub) one of its submodules.
+component RowItem {
+    in property <ListRow> item;
+    in property <bool> on;
+    in property <Cols> cols;
+    in property <bool> compact;
+    in property <bool> any-cats;
+    callback select();
+    callback open();
+    callback toggle();
+    // the context menu at window position (x, y)
+    callback context(length, length);
+    property <bool> sub: root.item.kind == RowKind.sub;
+    property <bool> show-cats: root.any-cats && !root.compact;
+    property <length> cats-x: root.cols.name + root.cols.gap;
+    property <length> status-x: root.cols.name + root.cols.gap + (root.show-cats ? root.cols.cats + root.cols.gap : 0);
+    property <length> time-x: root.status-x + root.cols.status + root.cols.gap;
+    // Title zones inside the row that are hovered: the row's own title waits for none.
+    property <int> tip-hovers: 0;
+    property <bool> hovered: ta.has-hover;
+    changed hovered => {
+        if !self.hovered {
+            self.tip-hovers = 0;
+        }
+    }
+    height: root.sub ? 40px : 46px;
+
+    function press(e: PointerEvent, x: length, y: length) {
+        if e.kind == PointerEventKind.down {
+            root.select();
+        }
+        if e.kind == PointerEventKind.up && e.button == PointerEventButton.right {
+            root.context(x, y);
+        }
+    }
+    function tip-hover(h: bool) {
+        root.tip-hovers = max(0, root.tip-hovers + (h ? 1 : -1));
+    }
+
+    ta := TouchArea {
+        pointer-event(e) => {
+            root.press(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+        }
+        double-clicked => {
+            root.open();
+        }
+        Rectangle {
+            border-radius: Theme.r-md;
+            background: root.on ? (root.hovered ? Theme.bg-selected-hover : Theme.bg-selected) : root.hovered ? Theme.bg-hover : transparent;
+            animate background { duration: Theme.d90; easing: Ease.out; }
+        }
+        // .list-row.on::before
+        if root.on: Rectangle {
+            x: 2px;
+            y: 9px;
+            width: 3px;
+            height: parent.height - 18px;
+            border-radius: 1.5px;
+            background: Theme.accent;
+        }
+        // .list-row.sub::after: the tree line through the submodule rows
+        if root.sub: Rectangle {
+            x: 19px;
+            y: -2px;
+            width: 1px;
+            height: parent.height + 4px;
+            background: Theme.border;
+        }
+
+        // ---- .cell-name ----
+        Rectangle {
+            x: 10px;
+            width: root.cols.name;
+            // the project row: twisty (18) | icon (22) | names, column-gap 8
+            if !root.sub && root.item.has-subs: Twisty {
+                x: -1px;
+                y: (parent.height - self.height) / 2;
+                open: root.item.expanded;
+                toggle => {
+                    root.toggle();
+                }
+                press(e, x, y) => {
+                    root.press(e, x, y);
+                }
+            }
+            if !root.sub: Icon {
+                x: 26px + 2.5px;
+                y: (parent.height - self.height) / 2;
+                source: root.item.project.is-git ? Icons.folder-git-2 : Icons.folder;
+                size: 17px;
+                tint: root.item.project.is-git ? Theme.accent : Theme.text-muted;
+            }
+            // the submodule row: padding-left 18, icon (20) | names
+            if root.sub: Icon {
+                x: 18px + 2.5px;
+                y: (parent.height - self.height) / 2;
+                source: Icons.folder-git-2;
+                size: 15px;
+                tint: Theme.text-muted;
+            }
+            names := VerticalLayout {
+                x: root.sub ? 46px : 56px;
+                width: max(0px, parent.width - self.x);
+                alignment: center;
+                // .folder: 13px / 600, line-height 18px; the dots after the name (compact)
+                HorizontalLayout {
+                    height: 18px;
+                    alignment: start;
+                    spacing: 6px;
+                    if !root.sub: NameLabel {
+                        horizontal-stretch: 1;
+                        owner: root.item.project.title-owner;
+                        name: root.item.project.title-name;
+                    }
+                    if root.sub: Text {
+                        horizontal-stretch: 1;
+                        text: root.item.sub.path;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: Theme.text;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    if !root.sub && root.compact && root.item.dots.length > 0: HorizontalLayout {
+                        spacing: 4px;
+                        for c in root.item.dots: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 8px;
+                                height: 8px;
+                                Dot {
+                                    color: c.color;
+                                    ink: Theme.text;
+                                }
+                                RowTip {
+                                    width: parent.width;
+                                    height: parent.height;
+                                    tip: c.name;
+                                    press(e, x, y) => {
+                                        root.press(e, x, y);
+                                    }
+                                    double => {
+                                        root.open();
+                                    }
+                                    hover(h) => {
+                                        root.tip-hover(h);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                // .sub: 11.5px, line-height 15px, muted
+                if !root.sub && !root.item.project.managed: Rectangle {
+                    height: 15px;
+                    Text {
+                        width: parent.width;
+                        text: "Not managed yet" + (root.item.project.subtitle != "" ? " · " + root.item.project.subtitle : "");
+                        font-size: 11.5px;
+                        color: Theme.text-muted; // .cell-name .sub outranks .warn-text
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    RowTip {
+                        width: parent.width;
+                        height: parent.height;
+                        tip: "This folder has no Hangar metadata yet";
+                        press(e, x, y) => {
+                            root.press(e, x, y);
+                        }
+                        double => {
+                            root.open();
+                        }
+                        hover(h) => {
+                            root.tip-hover(h);
+                        }
+                    }
+                }
+                if !root.sub && root.item.project.managed && root.item.project.subtitle != "": Text {
+                    height: 15px;
+                    text: root.item.project.subtitle;
+                    font-size: 11.5px;
+                    color: Theme.text-muted;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                if root.sub: HorizontalLayout {
+                    height: 15px;
+                    Text {
+                        horizontal-stretch: 1;
+                        max-width: self.preferred-width;
+                        text: root.item.sub-where;
+                        font-size: 11.5px;
+                        color: Theme.text-muted;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        horizontal-stretch: 0;
+                        text: root.item.sub-head;
+                        font-size: 11.5px;
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                }
+            }
+        }
+
+        // ---- .cell-cats ----
+        if root.show-cats: Rectangle {
+            x: 10px + root.cats-x;
+            width: root.cols.cats;
+            clip: true;
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                if root.sub: VerticalLayout {
+                    alignment: center;
+                    FixedPill {
+                        text: "submodule";
+                    }
+                }
+                if !root.sub: HorizontalLayout {
+                    spacing: 4px;
+                    for c in root.item.chips: VerticalLayout {
+                        alignment: center;
+                        // flex: none: chips keep their width; the cell clips
+                        CategoryChip {
+                            min-width: self.preferred-width;
+                            name: c.name;
+                            color: c.color;
+                        }
+                    }
+                }
+                if !root.sub && root.item.more > 0: VerticalLayout {
+                    alignment: center;
+                    TipPill {
+                        text: "+" + root.item.more;
+                        tip: root.item.more-title;
+                        press(e, x, y) => {
+                            root.press(e, x, y);
+                        }
+                        double => {
+                            root.open();
+                        }
+                        hover(h) => {
+                            root.tip-hover(h);
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- .cell-status ----
+        Rectangle {
+            x: 10px + root.status-x;
+            width: root.cols.status;
+            clip: true;
+            HorizontalLayout {
+                spacing: 4px;
+                alignment: start;
+                if root.sub && !root.item.sub.initialized: VerticalLayout {
+                    alignment: center;
+                    FixedPill {
+                        text: "not checked out";
+                    }
+                }
+                if root.sub && root.item.sub.initialized && root.item.sub.moved: VerticalLayout {
+                    alignment: center;
+                    TipPill {
+                        text: "moved";
+                        tone: "violet";
+                        tip: "Parent records " + root.item.sub.recorded + ", checked out " + root.item.sub.checked-out;
+                        press(e, x, y) => {
+                            root.press(e, x, y);
+                        }
+                        double => {
+                            root.open();
+                        }
+                        hover(h) => {
+                            root.tip-hover(h);
+                        }
+                    }
+                }
+                if !root.sub || root.item.sub.initialized: StatusBadges {
+                    is-git: root.sub || root.item.project.is-git;
+                    state: root.item.status-state;
+                    status: root.item.status;
+                    subs-title: root.sub ? "" : root.item.subs-title;
+                    subs-warn: root.item.subs-warn;
+                    compact: root.compact;
+                    press(e, x, y) => {
+                        root.press(e, x, y);
+                    }
+                    double => {
+                        root.open();
+                    }
+                    hover(h) => {
+                        root.tip-hover(h);
+                    }
+                }
+            }
+        }
+
+        // ---- .cell-time ----
+        Rectangle {
+            x: 10px + root.time-x;
+            width: root.cols.time;
+            Text {
+                width: parent.width;
+                text: root.item.activity;
+                font-size: 11.5px;
+                color: Theme.text-muted;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+            }
+            if !root.sub: RowTip {
+                width: parent.width;
+                // the title spans the cell's line box
+                y: (parent.height - self.height) / 2;
+                height: 11.5px * 1.45;
+                tip: root.item.when;
+                press(e, x, y) => {
+                    root.press(e, x, y);
+                }
+                double => {
+                    root.open();
+                }
+                hover(h) => {
+                    root.tip-hover(h);
+                }
+            }
+        }
+    }
+    // Hovering a row shows its folder (badges and chips keep their own tooltips).
+    TipTrigger {
+        text: root.item.key;
+        hovered: ta.has-hover && root.tip-hovers == 0;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// ProjectList({ projects, statuses, subs, expanded, onToggle, categories, selected, onSelect,
+// onOpen, onContext, sort, setSort, empty }). projects / statuses / subs / expanded /
+// categories are folded into `rows`; `empty` is `empty-text` (+ the Add project button).
+export component ProjectList {
+    in property <[ListRow]> rows;
+    in property <string> selected;
+    in property <Sort> sort;
+    // The Categories column (something in this view has a category).
+    in property <bool> any-cats;
+    // @container mainpane (max-width: 540px)
+    in property <bool> compact;
+    in property <string> empty-text;
+    in property <bool> empty-add;
+    callback select(string);
+    // onToggle(path, open): "" toggles, "open" / "close"
+    callback toggle(string, string);
+    callback open(string);
+    // onContext(e, row): window position of the pointer
+    callback context(string, length, length);
+    callback set-sort(Sort);
+    callback add-project();
+    // onKey: "up" | "down" | "left" | "right" | "enter"
+    callback key(string);
+
+    property <bool> cats: root.any-cats && !root.compact;
+    // .list-head: padding 0 22 0 18; its own grid
+    property <Cols> head-cols: ListGrid.cols(root.width - 40px, root.cats, root.compact);
+    // .list-body: padding 6 8 16 + the 8 px gutter; .list-row: padding 0 10
+    property <length> row-w: body.inner-width - 16px;
+    property <Cols> row-cols: ListGrid.cols(root.row-w - 20px, root.cats, root.compact);
+
+    // ---- .list-head ----
+    head := Rectangle {
+        y: 0;
+        height: 34px;
+        background: Mix.srgb(Theme.bg-app, Theme.bg-surface, 0.55);
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.border;
+        }
+        Rectangle {
+            x: 18px;
+            width: root.width - 40px;
+            height: parent.height - 1px;
+            // > :first-child { margin-left: 24px }, margin-right -6 (stretched)
+            HeadButton {
+                x: 24px;
+                y: (parent.height - self.height) / 2;
+                width: max(self.preferred-width, root.head-cols.name - 24px + 6px);
+                text: "NAME";
+                sorted: root.sort == Sort.name;
+                clicked => {
+                    root.set-sort(Sort.name);
+                }
+            }
+            if root.cats: Text {
+                x: root.head-cols.name + root.head-cols.gap;
+                width: root.head-cols.cats;
+                height: parent.height;
+                text: "CATEGORIES";
+                font-size: 11px;
+                font-weight: 600;
+                letter-spacing: 0.33px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                overflow: clip;
+            }
+            Text {
+                x: root.head-cols.name + root.head-cols.gap + (root.cats ? root.head-cols.cats + root.head-cols.gap : 0);
+                width: root.head-cols.status;
+                height: parent.height;
+                text: "STATUS";
+                font-size: 11px;
+                font-weight: 600;
+                letter-spacing: 0.33px;
+                color: Theme.text-muted;
+                vertical-alignment: center;
+                overflow: clip;
+            }
+            // justify-self: end, margin 0 -6px
+            act := HeadButton {
+                property <length> end: root.head-cols.name + root.head-cols.gap + (root.cats ? root.head-cols.cats + root.head-cols.gap : 0) + root.head-cols.status + root.head-cols.gap + root.head-cols.time;
+                x: self.end + 6px - self.width;
+                y: (parent.height - self.height) / 2;
+                width: self.preferred-width;
+                text: "ACTIVITY";
+                sorted: root.sort == Sort.activity;
+                clicked => {
+                    root.set-sort(Sort.activity);
+                }
+            }
+        }
+    }
+
+    // ---- .list-body (tabIndex 0: arrow keys, Enter) ----
+    list-fs := FocusScope {
+        y: head.height;
+        width: root.width;
+        height: root.height - head.height;
+        key-pressed(e) => {
+            if root.rows.length == 0 {
+                return reject;
+            }
+            if e.text == Key.DownArrow {
+                root.key("down");
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                root.key("up");
+                return accept;
+            }
+            if e.text == Key.RightArrow {
+                root.key("right");
+                return accept;
+            }
+            if e.text == Key.LeftArrow {
+                root.key("left");
+                return accept;
+            }
+            if e.text == Key.Return {
+                root.key("enter");
+                return accept;
+            }
+            reject
+        }
+        body := ScrollArea {
+            width: parent.width;
+            height: parent.height;
+            content-height: root.rows.length == 0 ? self.height : col.preferred-height;
+            if root.rows.length == 0: EmptyState {
+                x: 8px;
+                y: 6px;
+                width: body.inner-width - 16px;
+                height: max(220px, body.height - 22px);
+                icon: Icons.inbox;
+                text: root.empty-text;
+                if root.empty-add: Button {
+                    text: "Add project";
+                    icon: Icons.plus;
+                    kind: ButtonKind.primary;
+                    clicked => {
+                        root.add-project();
+                    }
+                }
+            }
+            col := VerticalLayout {
+                x: 0;
+                width: body.inner-width;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: 6px;
+                padding-bottom: 16px;
+                spacing: 2px;
+                alignment: start;
+                for r in root.rows: RowItem {
+                    item: r;
+                    on: r.key == root.selected;
+                    cols: root.row-cols;
+                    compact: root.compact;
+                    any-cats: root.any-cats;
+                    select => {
+                        list-fs.focus();
+                        root.select(r.key);
+                    }
+                    open => {
+                        root.open(r.key);
+                    }
+                    toggle => {
+                        root.toggle(r.key, "");
+                    }
+                    context(x, y) => {
+                        root.context(r.key, x, y);
+                    }
+                }
+                // the last row's margin-bottom
+                if root.rows.length > 0: Rectangle {
+                    height: 0;
+                }
+            }
+        }
+    }
+}

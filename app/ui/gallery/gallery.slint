@@ -1,0 +1,1273 @@
+// `hangar --gallery`: every kit widget in every state. Rust opens one window per theme (light
+// and dark side by side); `--gallery=light` / `--gallery=dark` opens one. Hover / active /
+// focus states are forced with each widget's `preview` property, so a screenshot shows them
+// all at once. The buttons in "Overlays" open the real floating pieces.
+import { Theme, Icons, Icon, Spinner, TurnIcon, Preview, Button, ButtonKind, ButtonSize, ButtonGroup, LinkBack, LinkToggle, TextField, SearchField, KbdHint, Field, Checkbox, Segmented, Pill, BranchPill, PillLink, Dot, CategoryChip, CategoryToggle, Callout, Card, KvRow, ProgressBar, JobBar, Kbd, EmptyState, ScrollArea, Toast, ToastKind, ToastStack, ToastData, Modal, ModalTabs, ModalBody, ModalFooter, ContextMenu, MenuEntry, Popover, TooltipLayer, TooltipBox, ComboList, Hint, Mono, Caps, Heading, TipState, Overlay, FocusState } from "../kit/kit.slint";
+import { App } from "../shell/app.slint";
+import { WindowControls, TitleBar, TopBar } from "../shell/chrome.slint";
+import { UpdateButton } from "../areas/start/update.slint";
+import { WorkspaceSwitcherButton } from "../areas/start/workspace-switcher.slint";
+
+component Section inherits VerticalLayout {
+    in property <string> title;
+    spacing: 12px;
+    padding-bottom: 26px;
+    Text {
+        text: root.title;
+        font-family: Theme.font-display;
+        font-size: 17px;
+        font-weight: 600;
+        color: Theme.text;
+    }
+    Rectangle {
+        height: 1px;
+        background: Theme.border;
+    }
+}
+
+// A labelled row of samples.
+component Row inherits HorizontalLayout {
+    in property <string> label;
+    spacing: 10px;
+    alignment: start;
+    Text {
+        width: 120px;
+        text: root.label;
+        font-size: 11.5px;
+        color: Theme.text-muted;
+        vertical-alignment: center;
+    }
+}
+
+// One sample with its state written under it.
+component Sample inherits VerticalLayout {
+    in property <string> caption;
+    spacing: 4px;
+    alignment: start;
+    @children
+    Text {
+        text: root.caption;
+        font-size: 10.5px;
+        color: Theme.text-muted;
+    }
+}
+
+export component GalleryWindow inherits Window {
+    title: "Hangar gallery";
+    preferred-width: 1180px;
+    preferred-height: 1000px;
+    background: Theme.bg-app;
+    default-font-family: Theme.font-sans;
+    default-font-size: 13px;
+    // "system" | "light" | "dark" (Rust applies it and follows Windows for "system")
+    in-out property <string> theme-choice: "system";
+    callback theme-chosen(string);
+    in-out property <bool> modal-open;
+    in-out property <bool> modal-locked;
+    in-out property <bool> menu-open;
+    in-out property <bool> popover-open;
+    in-out property <string> modal-tab: "one";
+    in-out property <string> seg: "projects";
+    in-out property <bool> check-a: true;
+    in-out property <bool> check-b;
+    in-out property <string> search;
+    in-out property <string> field-text: "Hangar";
+    in-out property <[ToastData]> toasts;
+    callback toast(ToastKind, string);
+    callback dismiss-toast(int);
+    // Scroll offset (screenshots set it with HANGAR_GALLERY_SCROLL).
+    in-out property <length> scroll-y <=> scroll.scroll-y;
+
+    changed width => {
+        Overlay.window-width = self.width;
+        TipState.window-width = self.width;
+    }
+    changed height => {
+        Overlay.window-height = self.height;
+        TipState.window-height = self.height;
+    }
+    init => {
+        App.ws = { root: "D:\\Workspaces", config: { name: "Workspaces" } };
+        Overlay.window-width = self.width;
+        Overlay.window-height = self.height;
+        TipState.window-width = self.width;
+        TipState.window-height = self.height;
+    }
+
+    scroll := ScrollArea {
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            width: scroll.inner-width;
+            padding: 28px;
+            spacing: 6px;
+
+            // ---------------------------------------------------------------- header
+            HorizontalLayout {
+                spacing: 12px;
+                padding-bottom: 18px;
+                Heading {
+                    text: "Hangar widget kit · " + (Theme.dark ? "Night Hangar (dark)" : "Daylight Apron (light)");
+                    font-size: 20px;
+                    horizontal-stretch: 1;
+                }
+                Segmented {
+                    items: [{ id: "system", label: "System" }, { id: "light", label: "Light" }, { id: "dark", label: "Dark" }];
+                    value <=> root.theme-choice;
+                    changed-to(v) => {
+                        root.theme-chosen(v);
+                    }
+                }
+                Checkbox {
+                    text: "Reduce motion";
+                    checked <=> Theme.reduce-motion;
+                }
+            }
+
+            // ---------------------------------------------------------------- type
+            Section {
+                title: "Type";
+                for w in [300, 400, 500, 600, 700]: Row {
+                    label: "Text " + w;
+                    Text {
+                        text: "Add project · Fetch all 0123456789";
+                        font-family: Theme.font-sans;
+                        font-size: 13px;
+                        font-weight: w;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: "12.5px Add project";
+                        font-family: Theme.font-sans;
+                        font-size: 12.5px;
+                        font-weight: w;
+                        color: Theme.text;
+                    }
+                    Text {
+                        text: "Display 15.5px";
+                        font-family: Theme.font-display;
+                        font-size: 15.5px;
+                        font-weight: w;
+                        color: Theme.text;
+                    }
+                }
+                Row {
+                    label: "Mono";
+                    Text {
+                        text: "D:\\Workspaces\\Projects origin/main 0.9.0";
+                        font-family: Theme.mono;
+                        font-size: 12px;
+                        color: Theme.text;
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- buttons
+            Section {
+                title: "Buttons (.btn)";
+                for kind[i] in [ButtonKind.default, ButtonKind.primary, ButtonKind.ghost, ButtonKind.danger]: Row {
+                    label: ["default", "primary", "ghost", "danger"][i];
+                    Sample {
+                        caption: "normal";
+                        Button {
+                            text: "Add project";
+                            icon: Icons.plus;
+                            kind: kind;
+                        }
+                    }
+                    Sample {
+                        caption: "hover";
+                        Button {
+                            text: "Add project";
+                            icon: Icons.plus;
+                            kind: kind;
+                            preview: Preview.hover;
+                        }
+                    }
+                    Sample {
+                        caption: "active";
+                        Button {
+                            text: "Add project";
+                            icon: Icons.plus;
+                            kind: kind;
+                            preview: Preview.active;
+                        }
+                    }
+                    Sample {
+                        caption: "focus-visible";
+                        Button {
+                            text: "Add project";
+                            icon: Icons.plus;
+                            kind: kind;
+                            preview: Preview.focus;
+                        }
+                    }
+                    Sample {
+                        caption: "disabled";
+                        Button {
+                            text: "Add project";
+                            icon: Icons.plus;
+                            kind: kind;
+                            enabled: false;
+                        }
+                    }
+                    Sample {
+                        caption: "busy";
+                        Button {
+                            text: "Cloning";
+                            busy: true;
+                            kind: kind;
+                        }
+                    }
+                }
+                Row {
+                    label: "sizes";
+                    Sample {
+                        caption: "small";
+                        Button {
+                            text: "Check for updates";
+                            icon: Icons.refresh-cw;
+                            size: ButtonSize.small;
+                        }
+                    }
+                    Sample {
+                        caption: "normal";
+                        Button {
+                            text: "Check for updates";
+                            icon: Icons.refresh-cw;
+                        }
+                    }
+                    Sample {
+                        caption: "lg";
+                        Button {
+                            text: "Check again";
+                            size: ButtonSize.large;
+                            kind: ButtonKind.primary;
+                        }
+                    }
+                    Sample {
+                        caption: "small primary";
+                        Button {
+                            text: "Update to 0.9.0";
+                            icon: Icons.circle-arrow-up;
+                            size: ButtonSize.small;
+                            kind: ButtonKind.primary;
+                        }
+                    }
+                }
+                Row {
+                    label: "icon";
+                    Sample {
+                        caption: "icon";
+                        Button {
+                            icon: Icons.refresh-cw;
+                            icon-only: true;
+                            tooltip: "Refresh (F5)";
+                        }
+                    }
+                    Sample {
+                        caption: "icon hover";
+                        Button {
+                            icon: Icons.refresh-cw;
+                            icon-only: true;
+                            preview: Preview.hover;
+                        }
+                    }
+                    Sample {
+                        caption: "icon busy";
+                        Button {
+                            icon: Icons.refresh-cw;
+                            icon-only: true;
+                            busy: true;
+                        }
+                    }
+                    Sample {
+                        caption: "ghost icon small";
+                        Button {
+                            icon: Icons.x;
+                            icon-size: 16px;
+                            icon-only: true;
+                            kind: ButtonKind.ghost;
+                            size: ButtonSize.small;
+                            tooltip: "Close";
+                        }
+                    }
+                    Sample {
+                        caption: "… hover";
+                        Button {
+                            icon: Icons.x;
+                            icon-size: 16px;
+                            icon-only: true;
+                            kind: ButtonKind.ghost;
+                            size: ButtonSize.small;
+                            preview: Preview.hover;
+                        }
+                    }
+                    Sample {
+                        caption: "… disabled";
+                        Button {
+                            icon: Icons.x;
+                            icon-size: 16px;
+                            icon-only: true;
+                            kind: ButtonKind.ghost;
+                            size: ButtonSize.small;
+                            enabled: false;
+                            tooltip: "Wait for it to finish, or cancel it";
+                        }
+                    }
+                }
+                Row {
+                    label: "btn-group";
+                    Sample {
+                        caption: "normal / hover second";
+                        ButtonGroup {
+                            Button {
+                                grouped: true;
+                                text: "Fetch all";
+                                icon: Icons.cloud-download;
+                            }
+                            Button {
+                                grouped: true;
+                                divider: true;
+                                text: "Pull all";
+                                icon: Icons.arrow-down-to-line;
+                                preview: Preview.hover;
+                            }
+                        }
+                    }
+                    Sample {
+                        caption: "running";
+                        ButtonGroup {
+                            Button {
+                                grouped: true;
+                                text: "Fetching 4/17";
+                                busy: true;
+                                enabled: false;
+                            }
+                            Button {
+                                grouped: true;
+                                divider: true;
+                                text: "Pull all";
+                                icon: Icons.arrow-down-to-line;
+                                enabled: false;
+                            }
+                        }
+                    }
+                }
+                Row {
+                    label: "block";
+                    Button {
+                        width: 360px;
+                        text: "Check again";
+                        kind: ButtonKind.primary;
+                        size: ButtonSize.large;
+                    }
+                }
+                Row {
+                    label: "links";
+                    Sample {
+                        caption: "link-back";
+                        LinkBack { }
+                    }
+                    Sample {
+                        caption: "hover";
+                        LinkBack {
+                            preview: Preview.hover;
+                        }
+                    }
+                    Sample {
+                        caption: "link-toggle";
+                        LinkToggle {
+                            text: "Show advanced options";
+                        }
+                    }
+                    Sample {
+                        caption: "hover";
+                        LinkToggle {
+                            text: "Show advanced options";
+                            preview: Preview.hover;
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- inputs
+            Section {
+                title: "Inputs";
+                Row {
+                    label: ".input";
+                    Sample {
+                        caption: "placeholder";
+                        TextField {
+                            width: 200px;
+                            placeholder: "Folder name";
+                        }
+                    }
+                    Sample {
+                        caption: "hover";
+                        TextField {
+                            width: 200px;
+                            text: "my-project";
+                            preview: Preview.hover;
+                        }
+                    }
+                    Sample {
+                        caption: "focus";
+                        TextField {
+                            width: 200px;
+                            text: "my-project";
+                            preview: Preview.focus;
+                        }
+                    }
+                    Sample {
+                        caption: "disabled";
+                        TextField {
+                            width: 200px;
+                            text: "my-project";
+                            enabled: false;
+                        }
+                    }
+                }
+                Row {
+                    label: "";
+                    Sample {
+                        caption: "mono, live";
+                        TextField {
+                            width: 200px;
+                            mono: true;
+                            text <=> root.field-text;
+                        }
+                    }
+                    Sample {
+                        caption: "password";
+                        TextField {
+                            width: 200px;
+                            text: "ghp_secret";
+                            input-type: InputType.password;
+                        }
+                    }
+                    Sample {
+                        caption: ".field";
+                        Field {
+                            width: 200px;
+                            label: "Display name";
+                            TextField {
+                                placeholder: "owner/repo";
+                            }
+                        }
+                    }
+                }
+                Row {
+                    label: ".search";
+                    Sample {
+                        caption: "empty + kbd";
+                        SearchField {
+                            width: 260px;
+                            placeholder: "Search projects…";
+                            kbd: "Ctrl+F";
+                        }
+                    }
+                    Sample {
+                        caption: "hover";
+                        SearchField {
+                            width: 260px;
+                            placeholder: "Search projects…";
+                            kbd: "Ctrl+F";
+                            preview: Preview.hover;
+                        }
+                    }
+                    Sample {
+                        caption: "focus";
+                        SearchField {
+                            width: 260px;
+                            placeholder: "Search projects…";
+                            kbd: "Ctrl+F";
+                            preview: Preview.focus;
+                        }
+                    }
+                }
+                Row {
+                    label: "";
+                    Sample {
+                        caption: "with text (clear)";
+                        SearchField {
+                            width: 260px;
+                            text: "hangar";
+                            kbd: "Ctrl+F";
+                        }
+                    }
+                    Sample {
+                        caption: "in a dialog";
+                        SearchField {
+                            width: 260px;
+                            in-modal: true;
+                            placeholder: "Search your repos";
+                        }
+                    }
+                    Sample {
+                        caption: "top bar (compact), live";
+                        SearchField {
+                            width: 260px;
+                            compact: true;
+                            kbd: "Ctrl+F";
+                            placeholder: "Search projects…";
+                            text <=> root.search;
+                        }
+                    }
+                }
+                Row {
+                    label: "checkbox";
+                    Sample {
+                        caption: "off";
+                        Checkbox {
+                            text: "Include submodules";
+                        }
+                    }
+                    Sample {
+                        caption: "on";
+                        Checkbox {
+                            text: "Include submodules";
+                            checked: true;
+                        }
+                    }
+                    Sample {
+                        caption: "hover";
+                        Checkbox {
+                            text: "Include submodules";
+                            preview: Preview.hover;
+                        }
+                    }
+                    Sample {
+                        caption: "focus-visible";
+                        Checkbox {
+                            text: "Include submodules";
+                            checked: true;
+                            preview: Preview.focus;
+                        }
+                    }
+                    Sample {
+                        caption: "disabled";
+                        Checkbox {
+                            text: "Include submodules";
+                            enabled: false;
+                        }
+                    }
+                    Sample {
+                        caption: "live";
+                        Checkbox {
+                            checked <=> root.check-a;
+                        }
+                    }
+                }
+                Row {
+                    label: "segmented";
+                    Sample {
+                        caption: "live";
+                        Segmented {
+                            items: [{ id: "projects", label: "Projects" }, { id: "reference", label: "Reference" }];
+                            value <=> root.seg;
+                        }
+                    }
+                    Sample {
+                        caption: "hover on the off item";
+                        Segmented {
+                            items: [{ id: "projects", label: "Projects" }, { id: "reference", label: "Reference" }];
+                            value: "projects";
+                            preview-hover: "reference";
+                        }
+                    }
+                    Sample {
+                        caption: "three";
+                        Segmented {
+                            items: [{ id: "a", label: "0.9.0 · new" }, { id: "b", label: "0.8.2 · installed" }, { id: "c", label: "Name" }];
+                            value: "a";
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- pills
+            Section {
+                title: "Pills, chips, dots, callouts";
+                Row {
+                    label: "tones";
+                    Pill {
+                        text: "neutral";
+                    }
+                    Pill {
+                        text: "Clean";
+                        tone: "ok";
+                        dot: true;
+                    }
+                    Pill {
+                        text: "3 changed";
+                        tone: "warn";
+                        dot: true;
+                        tooltip: "1 staged · 2 modified · 0 untracked";
+                    }
+                    Pill {
+                        text: "2 conflicts";
+                        tone: "danger";
+                    }
+                    Pill {
+                        text: "↑2";
+                        tone: "accent";
+                    }
+                    Pill {
+                        text: "4 local";
+                        tone: "violet";
+                    }
+                    Pill {
+                        text: "↓5";
+                        tone: "teal";
+                    }
+                }
+                Row {
+                    label: "sections";
+                    Pill {
+                        text: "Projects";
+                        tone: "projects";
+                        icon: Icons.briefcase;
+                    }
+                    Pill {
+                        text: "Reference";
+                        tone: "reference";
+                        icon: Icons.book-open;
+                    }
+                    Pill {
+                        text: "Archive";
+                        tone: "archive";
+                        icon: Icons.archive;
+                    }
+                    Pill {
+                        text: "0.8.2";
+                        mono: true;
+                    }
+                    Pill {
+                        text: "0.9.0";
+                        mono: true;
+                        tone: "ok";
+                    }
+                    Pill {
+                        text: "in a card";
+                        in-card: true;
+                    }
+                }
+                Row {
+                    label: "branch / link";
+                    BranchPill {
+                        branch: "dev";
+                    }
+                    BranchPill {
+                        branch: "feature/very-long-branch-name";
+                        tooltip: "On branch feature/very-long-branch-name (the default is main)";
+                    }
+                    PillLink {
+                        text: "Show 2 submodules";
+                    }
+                    PillLink {
+                        text: "hover";
+                        preview: Preview.hover;
+                    }
+                    PillLink {
+                        text: "focus";
+                        preview: Preview.focus;
+                    }
+                }
+                Row {
+                    label: "dots / chips";
+                    VerticalLayout {
+                        alignment: center;
+                        Dot {
+                            color: #e11d48;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Dot {
+                            color: #16a34a;
+                        }
+                    }
+                    CategoryChip {
+                        name: "Tools";
+                        color: #e11d48;
+                    }
+                    CategoryChip {
+                        name: "A very long category name indeed";
+                        color: #7c3aed;
+                    }
+                    CategoryToggle {
+                        name: "Off";
+                        color: #0891b2;
+                    }
+                    CategoryToggle {
+                        name: "Hover";
+                        color: #0891b2;
+                        preview: Preview.hover;
+                    }
+                    CategoryToggle {
+                        name: "On";
+                        color: #0891b2;
+                        on: true;
+                    }
+                    CategoryToggle {
+                        name: "Active";
+                        color: #e11d48;
+                        on: true;
+                        preview: Preview.active;
+                    }
+                }
+                Callout {
+                    icon: Icons.info;
+                    text: "This folder already has 12 items. They stay where they are; Hangar only adds the folders above.";
+                }
+                Callout {
+                    tone: "warn";
+                    icon: Icons.info;
+                    text: "Closing Hangar now stops this partway. A half-copied folder would be left in the workspace.";
+                }
+                Callout {
+                    tone: "danger";
+                    text: "The update couldn't be installed (the installer stopped with code 2). Hangar is unchanged.";
+                }
+            }
+
+            // ---------------------------------------------------------------- progress & misc
+            Section {
+                title: "Progress, spinner, kbd, card, empty state";
+                Row {
+                    label: "progress";
+                    Sample {
+                        caption: "0 %";
+                        ProgressBar {
+                            width: 180px;
+                            value: 0;
+                        }
+                    }
+                    Sample {
+                        caption: "40 %";
+                        ProgressBar {
+                            width: 180px;
+                            value: 0.4;
+                        }
+                    }
+                    Sample {
+                        caption: "100 %";
+                        ProgressBar {
+                            width: 180px;
+                            value: 1;
+                        }
+                    }
+                    Sample {
+                        caption: "indeterminate";
+                        ProgressBar {
+                            width: 180px;
+                            value: -1;
+                        }
+                    }
+                }
+                Row {
+                    label: "JobBar";
+                    JobBar {
+                        width: 360px;
+                        value: 0.62;
+                        label: "Receiving objects 1,204 / 1,942 · 3.1 MB";
+                    }
+                    JobBar {
+                        width: 260px;
+                        label: "Starting…";
+                    }
+                }
+                Row {
+                    label: "spinners";
+                    Spinner {
+                        size: 13px;
+                    }
+                    Spinner {
+                        size: 14px;
+                    }
+                    Spinner {
+                        size: 16px;
+                        tint: Theme.accent;
+                    }
+                    TurnIcon {
+                        frames: Icons.chevron-right-frames;
+                        step: Icons.chevron-right-step;
+                        turned: ta-turn.has-hover;
+                        size: 14px;
+                    }
+                    TurnIcon {
+                        frames: Icons.chevron-down-frames;
+                        step: Icons.chevron-down-step;
+                        angle: 180;
+                        turned: ta-turn.has-hover;
+                        size: 13px;
+                    }
+                    Text {
+                        text: "← hover me";
+                        font-size: 11.5px;
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                        ta-turn := TouchArea { }
+                    }
+                }
+                Row {
+                    label: "kbd";
+                    Kbd {
+                        text: "Ctrl+N";
+                    }
+                    Kbd {
+                        text: "F5";
+                    }
+                    KbdHint {
+                        text: "Ctrl+F";
+                    }
+                }
+                Row {
+                    label: "card / kv";
+                    VerticalLayout {
+                        alignment: start;
+                        Card {
+                        width: 420px;
+                        title: "Git";
+                        spacing: 7px;
+                        KvRow {
+                            key: "Branch";
+                            value: "main";
+                        }
+                        KvRow {
+                            key: "Upstream";
+                            value: "origin/main";
+                            mono: true;
+                        }
+                        KvRow {
+                            key: "Last commit";
+                            value: "Keep the UI in step with the window while resizing · 2 h ago";
+                        }
+                    }
+                    }
+                    Rectangle {
+                        width: 360px;
+                        height: 240px;
+                        border-radius: Theme.r-md;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        background: Theme.bg-surface;
+                        EmptyState {
+                            width: parent.width;
+                            height: parent.height;
+                            icon: Icons.inbox;
+                            text: "No projects here yet.";
+                            Button {
+                                text: "Add project";
+                                icon: Icons.plus;
+                                kind: ButtonKind.primary;
+                            }
+                        }
+                    }
+                }
+                Row {
+                    label: "text";
+                    VerticalLayout {
+                        spacing: 6px;
+                        Caps {
+                            text: "SECTIONS";
+                        }
+                        Hint {
+                            width: 320px;
+                            text: "Hangar looks for a new version on GitHub when it starts and every hour.";
+                        }
+                        Mono {
+                            text: "D:\\Workspaces\\Projects\\Hangar";
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- scrollbar
+            Section {
+                title: "Scrollbar (8 px gutter, 4 px thumb)";
+                Row {
+                    label: "states";
+                    for st[i] in ["normal (wheel me)", "hover", "dragging"]: Sample {
+                        caption: st;
+                        Rectangle {
+                            width: 200px;
+                            height: 140px;
+                            border-width: 1px;
+                            border-color: Theme.border;
+                            background: Theme.bg-surface;
+                            sa := ScrollArea {
+                                x: 1px;
+                                y: 1px;
+                                width: parent.width - 2px;
+                                height: parent.height - 2px;
+                                content-height: lines.preferred-height;
+                                preview-hover: i == 1;
+                                preview-active: i == 2;
+                                lines := VerticalLayout {
+                                    width: sa.inner-width;
+                                    padding: 8px;
+                                    for n in 30: Text {
+                                        text: "Line " + (n + 1);
+                                        font-size: 12px;
+                                        color: Theme.text-secondary;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- chrome
+            Section {
+                title: "Window chrome";
+                Row {
+                    label: "controls";
+                    Sample {
+                        caption: "normal";
+                        WindowControls {
+                            height: 38px;
+                        }
+                    }
+                    Sample {
+                        caption: "hover min / max / close";
+                        WindowControls {
+                            height: 38px;
+                            preview-min: Preview.hover;
+                            preview-close: Preview.hover;
+                        }
+                    }
+                    Sample {
+                        caption: "active max / close";
+                        WindowControls {
+                            height: 38px;
+                            preview-max: Preview.active;
+                            preview-close: Preview.active;
+                        }
+                    }
+                }
+                Row {
+                    label: "buttons";
+                    Sample {
+                        caption: "update";
+                        UpdateButton {
+                            force-shown: true;
+                        }
+                    }
+                    Sample {
+                        caption: "update hover";
+                        UpdateButton {
+                            force-shown: true;
+                            preview: Preview.hover;
+                        }
+                    }
+                    Sample {
+                        caption: "switcher";
+                        WorkspaceSwitcherButton { }
+                    }
+                    Sample {
+                        caption: "switcher hover";
+                        WorkspaceSwitcherButton {
+                            preview: Preview.hover;
+                        }
+                    }
+                }
+                Sample {
+                    caption: "TitleBar (start screens)";
+                    Rectangle {
+                        height: 38px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        TitleBar {
+                            width: parent.width;
+                        }
+                    }
+                }
+                Sample {
+                    caption: "TopBar (workspace)";
+                    Rectangle {
+                        height: 42px;
+                        border-width: 1px;
+                        border-color: Theme.border;
+                        TopBar {
+                            width: parent.width;
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- overlays
+            Section {
+                title: "Overlays";
+                Row {
+                    label: "toasts";
+                    Toast {
+                        width: 340px;
+                        kind: ToastKind.ok;
+                        text: "Fetched 9 repos. Everything is up to date.";
+                    }
+                    Toast {
+                        width: 340px;
+                        kind: ToastKind.error;
+                        text: "Wait for \"Cloning Yoinky-Prj/Hangar\" to finish before switching workspaces.";
+                    }
+                    Toast {
+                        width: 220px;
+                        kind: ToastKind.info;
+                        text: "Path copied.";
+                    }
+                }
+                Row {
+                    label: "tooltip";
+                    Rectangle {
+                        width: 340px;
+                        height: 50px;
+                        TooltipBox {
+                            anchor-x: 120px;
+                            anchor-y: 6px;
+                            text: "Fetch every repo and submodule that has a remote (archived ones are skipped). Files and branches don't change.";
+                        }
+                    }
+                    Rectangle {
+                        width: 120px;
+                        height: 50px;
+                        TooltipBox {
+                            anchor-x: 60px;
+                            anchor-y: 6px;
+                            text: "Refresh (F5)";
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            text: "Hover me (380 ms)";
+                            tooltip: "D:\\Workspaces\nClick to switch or add workspaces";
+                        }
+                    }
+                }
+                Row {
+                    label: "combo list";
+                    ComboList {
+                        width: 260px;
+                        items: [{ label: "main", icon: Icons.git-branch }, { label: "dev", icon: Icons.git-branch }, { label: "feature/slint", icon: Icons.git-branch }];
+                        current: 1;
+                    }
+                }
+                Row {
+                    label: "open";
+                    Button {
+                        text: "Modal";
+                        clicked => {
+                            root.modal-locked = false;
+                            root.modal-open = true;
+                        }
+                    }
+                    Button {
+                        text: "Modal (locked)";
+                        clicked => {
+                            root.modal-locked = true;
+                            root.modal-open = true;
+                        }
+                    }
+                    menu-btn := Button {
+                        text: "Context menu";
+                        clicked => {
+                            root.menu-open = true;
+                        }
+                    }
+                    pop-btn := Button {
+                        text: "Popover";
+                        clicked => {
+                            root.popover-open = !root.popover-open;
+                        }
+                    }
+                    Button {
+                        text: "Toast ok";
+                        clicked => {
+                            root.toast(ToastKind.ok, "Pulled 3 commits into hangar (main).");
+                        }
+                    }
+                    Button {
+                        text: "Toast error";
+                        clicked => {
+                            root.toast(ToastKind.error, "Couldn't reach github.com: the connection timed out.");
+                        }
+                    }
+                    Button {
+                        text: "Toast info";
+                        clicked => {
+                            root.toast(ToastKind.info, "Path copied.");
+                        }
+                    }
+                }
+            }
+
+            // ---------------------------------------------------------------- icons
+            Section {
+                title: "Icons (lucide-react, generated)";
+                icon-grid := Rectangle {
+                    property <int> cols: max(1, floor(self.width / 150px));
+                    height: ceil(Icons.all.length / self.cols) * 30px;
+                    for ic[i] in Icons.all: HorizontalLayout {
+                        x: mod(i, icon-grid.cols) * 150px;
+                        y: floor(i / icon-grid.cols) * 30px;
+                        width: 150px;
+                        height: 30px;
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Icon {
+                                source: ic.image;
+                                size: 16px;
+                                tint: ic.name == "explorer-app" || ic.name == "terminal-app" || ic.name == "vscode-app" ? transparent : Theme.text;
+                            }
+                        }
+                        Text {
+                            text: ic.name;
+                            font-size: 11px;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- the real overlays ----
+    if root.menu-open: ContextMenu {
+        at-x: menu-btn.absolute-position.x;
+        at-y: menu-btn.absolute-position.y + menu-btn.height + 4px;
+        items: [
+            { id: "explorer", label: "Open in Explorer", icon: Icons.explorer-app, full-color: true },
+            { id: "vscode", label: "Open in VS Code", icon: Icons.vscode-app, full-color: true },
+            { id: "terminal", label: "Open in Terminal", icon: Icons.terminal-app, full-color: true, disabled: true },
+            { separator: true },
+            { id: "fetch", label: "Fetch", icon: Icons.cloud-download },
+            { id: "pull", label: "Pull 3 commits", icon: Icons.arrow-down-to-line },
+            { separator: true },
+            { id: "archive", label: "Archive", icon: Icons.archive },
+            { id: "delete", label: "Delete branch", icon: Icons.trash, danger: true },
+        ];
+        closed => {
+            root.menu-open = false;
+        }
+        activated(id) => {
+            root.toast(ToastKind.info, "Picked " + id);
+        }
+    }
+    if root.popover-open: Popover {
+        at-x: pop-btn.absolute-position.x;
+        at-y: pop-btn.absolute-position.y + pop-btn.height + 6px;
+        panel-width: 320px;
+        anchor: { x: pop-btn.absolute-position.x, y: pop-btn.absolute-position.y, width: pop-btn.width, height: pop-btn.height };
+        dismissed => {
+            root.popover-open = false;
+        }
+        VerticalLayout {
+            padding: 14px;
+            spacing: 8px;
+            Text {
+                text: "A popover (.ws-pop frame)";
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Hint {
+                text: "Click outside it (but not on its button) to close it.";
+            }
+        }
+    }
+    if root.modal-open: Modal {
+        area-width: root.width;
+        area-height: root.height;
+        title: root.modal-locked ? "Add project (locked: a job runs)" : "Add project";
+        dialog-width: 620px;
+        locked: root.modal-locked;
+        close => {
+            root.modal-open = false;
+        }
+        ModalTabs {
+            tabs: [
+                { id: "one", label: "From GitHub", icon: Icons.git-branch },
+                { id: "two", label: "Search / URL", icon: Icons.search },
+                { id: "three", label: "New", icon: Icons.folder-plus },
+            ];
+            value <=> root.modal-tab;
+            disabled: root.modal-locked;
+            locked: root.modal-locked;
+        }
+        ModalBody {
+            locked: root.modal-locked;
+            spacing: 13px;
+            Field {
+                label: "Folder name";
+                TextField {
+                    mono: true;
+                    text: "hangar";
+                }
+            }
+            Checkbox {
+                text: "Include submodules";
+                checked: true;
+            }
+            Callout {
+                icon: Icons.info;
+                text: "Esc or a click on the backdrop closes the dialog unless it's locked.";
+            }
+            for n in 12: Hint {
+                text: "Body line " + (n + 1) + " (the body scrolls when it's taller than the window allows).";
+            }
+        }
+        ModalFooter {
+            if root.modal-locked: JobBar {
+                horizontal-stretch: 1;
+                value: 0.4;
+                label: "Receiving objects 40 %";
+            }
+            if root.modal-locked: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Unlock";
+                    clicked => {
+                        root.modal-locked = false;
+                    }
+                }
+            }
+            if !root.modal-locked: Hint {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                text: "Uses Hangar's built-in git.";
+            }
+            if !root.modal-locked: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Close";
+                    clicked => {
+                        root.modal-open = false;
+                    }
+                }
+            }
+            if !root.modal-locked: VerticalLayout {
+                alignment: center;
+                Button {
+                    text: "Clone";
+                    kind: ButtonKind.primary;
+                }
+            }
+        }
+    }
+    ToastStack {
+        width: root.width;
+        height: root.height;
+        items: root.toasts;
+        dismiss(id) => {
+            root.dismiss-toast(id);
+        }
+    }
+    TooltipLayer {
+        width: root.width;
+        height: root.height;
+    }
+}

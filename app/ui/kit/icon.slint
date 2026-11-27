@@ -1,0 +1,52 @@
+import { Theme, Ease } from "../theme.slint";
+import { Icons } from "icons.slint";
+
+// A lucide glyph (or a one-colour custom glyph) tinted to one colour, like an <svg> with
+// color: <tint> in React. `size` is lucide's size prop. For full-colour images (launcher
+// logos) set `tint: transparent`.
+export component Icon inherits Image {
+    in property <length> size: 14px;
+    in property <brush> tint: Theme.text-muted;
+    // Animate the tint (for icons that change colour with :hover / :focus-within).
+    in property <duration> tint-duration: 0ms;
+    width: self.size;
+    height: self.size;
+    colorize: self.tint;
+    image-fit: contain;
+    animate colorize { duration: root.tint-duration; easing: Ease.out; }
+}
+
+// <LoaderCircle className="spin" />: one turn every 0.85 s, linear, endless. With reduce-motion
+// it stands still, as the CSS animation does. Only instantiate it while it should spin
+// (`if busy: Spinner {}`): it repaints every frame while it exists.
+export component Spinner inherits Image {
+    in property <length> size: 14px;
+    in property <brush> tint: Theme.text-muted;
+    property <int> count: Icons.loader-circle-frames.length;
+    property <int> frame: Theme.reduce-motion ? 0 : mod(floor(animation-tick() / 0.85s * self.count), self.count);
+    width: self.size;
+    height: self.size;
+    source: Icons.loader-circle-frames[self.frame];
+    colorize: self.tint;
+    image-fit: contain;
+}
+
+// An icon that turns with a CSS transition (`transform: rotate(..)`), from frames made by the
+// generator. `frames` / `step` are e.g. Icons.chevron-right-frames / Icons.chevron-right-step.
+// Set `turned` and the angle animates to `angle` over `duration` (0 with reduce-motion).
+export component TurnIcon inherits Image {
+    in property <[image]> frames;
+    in property <float> step: 15;
+    in property <bool> turned;
+    in property <float> angle: 90; // degrees when turned
+    in property <duration> duration: Theme.d150;
+    in property <length> size: 14px;
+    in property <brush> tint: Theme.text-muted;
+    property <float> current: self.turned ? self.angle : 0;
+    animate current { duration: root.duration; easing: Ease.out; }
+    width: self.size;
+    height: self.size;
+    source: self.frames[clamp(round(self.current / self.step), 0, self.frames.length - 1)];
+    colorize: self.tint;
+    image-fit: contain;
+}

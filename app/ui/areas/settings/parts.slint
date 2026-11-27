@@ -1,0 +1,248 @@
+// Pieces the settings tabs share: the pane head, hints (plain and with inline .mono / <b>),
+// text with a CSS line box and the tool row (the colour swatch is in color-picker.slint).
+import { Theme, Mix, Icons, Icon, Pill } from "../../kit/kit.slint";
+import { Tool } from "../../api/types.slint";
+import { SettingsApi, RichWord } from "api.slint";
+
+// One line of text in a CSS line box of font-size x line-height (body 1.45). The line height
+// goes through line-height-factor (the font's natural line, measured), which places the
+// glyphs where the browser does (centring the text in a box lands a pixel low); the height is
+// set too, as Slint would round a text's height up.
+export component LineText inherits Text {
+    in property <float> lh: 1.45;
+    height: self.font-size * self.lh;
+    line-height-factor: self.font-size * self.lh / max(1px, self.font-metrics.ascent - self.font-metrics.descent);
+    vertical-alignment: top;
+}
+
+// A wrapping paragraph in CSS line boxes of font-size x `lh`. Slint's line-height-factor
+// scales Segoe UI's natural line (1.34 em) and centres the glyphs in it, as CSS does.
+export component ParaText inherits Text {
+    in property <float> lh: 1.45;
+    color: Theme.text;
+    font-size: 13px;
+    wrap: TextWrap.word-wrap;
+    line-height-factor: self.lh / 1.34;
+}
+
+// .hint: 12px, line-height 1.5, text-secondary, wrapping.
+export component HintText inherits ParaText {
+    color: Theme.text-secondary;
+    font-size: 12px;
+    lh: 1.5;
+}
+
+// A .hint paragraph with inline markup (SettingsApi.rich: `mono` spans and **bold**), laid
+// out word by word: Slint's Text can't mix fonts, and StyledText has neither the mono font
+// nor CSS line heights. Words wrap like CSS line boxes (18 px at 12px / 1.5), baselines
+// line up, and a line holding mono text grows as CSS's does: the mono inline box (its own
+// 18 px, centred on Cascadia's metrics) reaches past the strut's by `delta`.
+export component RichHint {
+    in property <string> text;
+    in property <color> color: Theme.text-secondary;
+    property <[RichWord]> words: SettingsApi.rich(root.text);
+    property <length> line: 18px;
+    property <length> a-s: sans.font-metrics.ascent;
+    property <length> d-s: -sans.font-metrics.descent;
+    property <length> a-m: mono.font-metrics.ascent;
+    property <length> d-m: -mono.font-metrics.descent;
+    // > 0: mono boxes reach above the strut (lines grow upward); < 0: below
+    property <length> delta: ((root.a-m - root.d-m) - (root.a-s - root.d-s)) / 2;
+    property <length> grow: max(root.delta, -root.delta);
+    // the baseline, from the top of a plain 18 px line
+    property <length> base: (root.line - root.a-s - root.d-s) / 2 + root.a-s;
+    // Widths to a 16th of a pixel, as the browser lays out one continuous run: Slint rounds a
+    // Text's width up, so a run is measured at 16x the size (and the space over 20 spaces).
+    // Each word carries its following space; the layout is one space wider than the hint, so
+    // a line's last space hangs past the edge as in CSS.
+    property <length> space: (spaced.preferred-width - tight.preferred-width) / 20;
+    sans := Text {
+        visible: false;
+        text: "a";
+        font-size: 12px;
+    }
+    mono := Text {
+        visible: false;
+        text: "a";
+        font-size: 12px;
+        font-family: Theme.mono;
+    }
+    spaced := Text {
+        visible: false;
+        text: "a a a a a a a a a a a a a a a a a a a a a";
+        font-size: 12px;
+    }
+    tight := Text {
+        visible: false;
+        text: "aaaaaaaaaaaaaaaaaaaaa";
+        font-size: 12px;
+    }
+    min-height: flow.min-height;
+    preferred-height: flow.preferred-height;
+    preferred-width: flow.preferred-width - root.space;
+    min-width: 0px;
+    flow := FlexboxLayout {
+        x: 0;
+        width: root.width + root.space;
+        spacing-horizontal: 0;
+        spacing-vertical: 0;
+        cross-axis-alignment: root.delta > 0 ? CrossAxisAlignment.end : CrossAxisAlignment.start;
+        for w in root.words: word := Rectangle {
+            property <length> baseline: root.delta > 0 && w.has-mono ? root.base + root.grow : root.base;
+            height: w.has-mono ? root.line + root.grow : root.line;
+            HorizontalLayout {
+                padding-right: w.space-after ? root.space : 0px;
+                for r in w.runs: Rectangle {
+                    width: exact.preferred-width / 16;
+                    exact := Text {
+                        visible: false;
+                        text: r.text;
+                        font-family: r.mono ? Theme.mono : Theme.font-sans;
+                        font-size: 192px;
+                        font-weight: r.bold ? 700 : 400;
+                    }
+                    run := Text {
+                        x: 0;
+                        y: word.baseline - (r.mono ? root.a-m : root.a-s);
+                        width: self.preferred-width;
+                        height: r.mono ? root.a-m + root.d-m : root.a-s + root.d-s;
+                        vertical-alignment: top;
+                        text: r.text;
+                        font-family: r.mono ? Theme.mono : Theme.font-sans;
+                        font-size: 12px;
+                        font-weight: r.bold ? 700 : 400;
+                        color: root.color;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// .settings-pane-head: h3 (display 15.5px / 650) and a hint, 16 px above the content.
+export component PaneHead {
+    in property <string> title;
+    in property <string> text;
+    VerticalLayout {
+        LineText {
+            text: root.title;
+            font-family: Theme.font-display;
+            font-size: 15.5px;
+            font-weight: 700; // CSS 650: WebView2 draws Segoe UI Variable Display Bold
+            letter-spacing: -0.2325px; // -0.015em
+            color: Theme.text;
+        }
+        Rectangle {
+            height: 4px;
+        }
+        HintText {
+            text: root.text;
+        }
+    }
+}
+
+// Selectable text (user-select: text): a read-only TextInput, so it can be selected with the
+// mouse and copied with Ctrl+C. Wraps anywhere (overflow-wrap: anywhere), in CSS line boxes of
+// font-size x `lh` (the font's own natural line is measured, so it works for the mono font).
+export component SelectableText {
+    in property <string> text;
+    in property <string> font-family: Theme.font-sans;
+    in property <length> font-size: 13px;
+    in property <int> font-weight: 400;
+    in property <color> color: Theme.text;
+    in property <float> lh: 1.45;
+    in property <length> letter-spacing;
+    property <length> natural: input.font-metrics.ascent - input.font-metrics.descent;
+    VerticalLayout {
+        input := TextInput {
+            text: root.text;
+            font-family: root.font-family;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            color: root.color;
+            letter-spacing: root.letter-spacing;
+            read-only: true;
+            single-line: false;
+            // Paths: CSS breaks them where the line is full (Chrome finds no break opportunity
+            // in "C:\Users\..."). Slint's word-wrap would break after "C:" (icu4x sees one
+            // there); char-wrap breaks where the line is full, but never right after a "\"
+            // (it moves the "\" down a line instead).
+            wrap: TextWrap.char-wrap;
+            text-cursor-width: 0;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.text;
+            line-height-factor: root.font-size * root.lh / max(1px, root.natural);
+        }
+    }
+}
+
+// .tool-row: one tool of the environment check (Settings > Environment). `blocker` is
+// .tool-row.blocker-tool (the EnvBlocker start screen's look: danger border and tint).
+export component ToolRow {
+    in property <Tool> tool;
+    in property <bool> blocker;
+    property <color> icon-color: root.tool.found ? Theme.ok : root.tool.required ? Theme.danger : Theme.faint;
+    Rectangle {
+        border-radius: Theme.r-lg;
+        border-width: 1px;
+        border-color: root.blocker ? Theme.danger-border : Theme.border;
+        background: root.blocker ? Mix.srgb(Theme.danger-soft, Theme.bg-surface, 0.36) : Theme.bg-surface;
+    }
+    HorizontalLayout {
+        // padding 12px 13px inside the 1 px border
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 13px;
+        padding-bottom: 13px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+            Icon {
+                source: root.tool.found ? Icons.circle-check : Icons.circle-x;
+                size: 18px;
+                tint: root.icon-color;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                // <b> next to the 21 px pill (.row: align-items center)
+                VerticalLayout {
+                    alignment: center;
+                    LineText {
+                        text: root.tool.name;
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Pill {
+                        text: root.tool.required ? "required" : "optional";
+                        tone: root.tool.required ? "accent" : "";
+                    }
+                }
+            }
+            Rectangle {
+                height: 2px;
+            }
+            HintText {
+                text: root.tool.note;
+            }
+            if root.tool.path != "": VerticalLayout {
+                padding-top: 3px;
+                SelectableText {
+                    text: root.tool.path;
+                    font-family: Theme.mono;
+                    font-size: 12px;
+                    color: Theme.faint;
+                }
+            }
+        }
+    }
+}

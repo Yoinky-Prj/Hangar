@@ -1,0 +1,410 @@
+// .pill (every tone), .pill-dot, .branch-pill, button.pill-link, .dot, .cat-chip (span and
+// button) and .callout, from primitives.css.
+import { Theme, Ease, Tone, Mix } from "../theme.slint";
+import { Preview, FocusState, FocusOutline, TipTrigger } from "base.slint";
+import { Icon } from "icon.slint";
+import { Icons } from "icons.slint";
+
+// <span className="pill {tone}">. `tone` is "" (neutral), ok, warn, danger, accent, violet,
+// teal, projects, reference or archive (the .sec-* pills). 21 px, 11px / 500 text.
+//   Pill { text: "3 changed"; tone: "warn"; dot: true; tooltip: "1 staged · 2 modified"; }
+export component Pill {
+    in property <string> text;
+    in property <string> tone;
+    // A leading .pill-dot in the text colour.
+    in property <bool> dot;
+    in property <image> icon;
+    in property <length> icon-size: 11px;
+    // .pill.mono: Cascadia Mono (version numbers).
+    in property <bool> mono;
+    // Inside a .card the neutral pill is raised: elevated fill, strong border.
+    in property <bool> in-card;
+    in property <string> tooltip;
+    property <color> fg: Tone.fg(root.tone);
+    property <bool> neutral: root.tone == "";
+    min-width: row.min-width;
+    preferred-width: row.preferred-width;
+    height: 21px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: root.neutral && root.in-card ? Theme.border-strong : Tone.border(root.tone);
+        background: root.neutral && root.in-card ? Theme.bg-elevated : Tone.soft(root.tone);
+    }
+    row := HorizontalLayout {
+        padding-left: 8px; // 7 px + the 1 px border
+        padding-right: 8px;
+        spacing: 4px;
+        if root.dot: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: root.fg;
+            }
+        }
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                size: root.icon-size;
+                tint: root.fg;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 11px;
+            font-weight: Theme.medium;
+            font-family: root.mono ? Theme.mono : Theme.font-sans;
+            color: root.fg;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        @children
+    }
+    ta := TouchArea {
+        enabled: root.tooltip != "";
+    }
+    TipTrigger {
+        text: root.tooltip;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// .pill.branch-pill: the branch a repo is on when it isn't the default one. Mono 10.5px,
+// surface fill, 52..112 px wide with the name elided.
+export component BranchPill {
+    in property <string> branch;
+    in property <string> tooltip;
+    min-width: 52px;
+    preferred-width: min(112px, row.preferred-width);
+    max-width: 112px;
+    height: 21px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.branch;
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.bg-surface;
+    }
+    row := HorizontalLayout {
+        padding-left: 8px; // 7 px + the 1 px border
+        padding-right: 8px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.git-branch;
+                size: 11px;
+                tint: Theme.text-secondary;
+            }
+        }
+        Text {
+            text: root.branch;
+            font-family: Theme.mono;
+            font-size: 10.5px;
+            font-weight: Theme.medium;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        enabled: root.tooltip != "";
+    }
+    TipTrigger {
+        text: root.tooltip;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// <button className="pill pill-link">: an accent pill that does something.
+export component PillLink {
+    in property <string> text;
+    in property <image> icon;
+    in property <string> tooltip;
+    in property <Preview> preview: Preview.none;
+    callback clicked();
+    property <bool> hovered: ta.has-hover || root.preview == Preview.hover;
+    min-width: row.min-width;
+    preferred-width: row.preferred-width;
+    height: 21px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: root.hovered ? Theme.accent : Theme.accent-border;
+        background: root.hovered ? Theme.pill-link-hover : Theme.accent-soft;
+        animate background, border-color { duration: Theme.dur-fast; }
+    }
+    row := HorizontalLayout {
+        padding-left: 8px; // 7 px + the 1 px border
+        padding-right: 8px;
+        spacing: 4px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                size: 11px;
+                tint: Theme.accent;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 11px;
+            font-weight: Theme.medium;
+            color: Theme.accent;
+            vertical-alignment: center;
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: (fs.has-focus && FocusState.keyboard) || root.preview == Preview.focus;
+        radius: root.height / 2;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    TipTrigger {
+        text: root.tooltip;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// .dot: an 8 px category colour dot with a faint ring of the surrounding text colour
+// (box-shadow: 0 0 0 1.5px color-mix(currentColor 12%, transparent)).
+export component Dot {
+    in property <color> color: Theme.accent;
+    in property <color> ink: Theme.text-secondary; // currentColor where it sits
+    in property <length> size: 8px;
+    width: root.size;
+    height: root.size;
+    Rectangle {
+        x: -1.5px;
+        y: -1.5px;
+        width: root.size + 3px;
+        height: root.size + 3px;
+        border-radius: self.width / 2;
+        background: root.ink.with-alpha(0.12);
+    }
+    Rectangle {
+        border-radius: root.size / 2;
+        background: root.color;
+    }
+}
+
+// <span className="cat-chip">: a category on a project (22 px, max 140 px, elided).
+export component CategoryChip {
+    in property <string> name;
+    in property <color> color;
+    min-width: 30px;
+    preferred-width: min(140px, row.preferred-width);
+    max-width: 140px;
+    height: 22px;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.name;
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.bg-surface;
+        clip: true;
+        row := HorizontalLayout {
+            padding-left: 9px; // 8 px + the 1 px border
+            padding-right: 9px;
+            spacing: 5px;
+            VerticalLayout {
+                alignment: center;
+                Dot {
+                    color: root.color;
+                }
+            }
+            Text {
+                text: root.name;
+                font-size: 11.5px;
+                font-weight: Theme.medium;
+                color: Theme.text-secondary;
+                vertical-alignment: center;
+                // .cat-chip's text-overflow: ellipsis doesn't apply to its flex box: it clips
+                overflow: clip;
+            }
+        }
+    }
+}
+
+// <button className="cat-chip [on]"> in CategoryPicker: toggles a category. 26 px; when on it
+// takes a tint of the category colour, bold text and a check.
+export component CategoryToggle {
+    in property <string> name;
+    in property <color> color;
+    in property <bool> on;
+    in property <Preview> preview: Preview.none;
+    callback clicked();
+    property <bool> hovered: ta.has-hover || root.preview == Preview.hover || root.preview == Preview.active;
+    property <bool> pressed: ta.pressed || root.preview == Preview.active;
+    // transform: scale(0.97) on :active (80 ms): the face shrinks around its centre.
+    property <float> scale: root.pressed ? 0.97 : 1;
+    animate scale { duration: Theme.d80; }
+    min-width: 30px;
+    preferred-width: min(140px, row.preferred-width);
+    max-width: 140px;
+    height: 26px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.name;
+    accessible-checkable: true;
+    accessible-checked: root.on;
+    accessible-action-default => {
+        root.clicked();
+    }
+    face := Rectangle {
+        x: root.width * (1 - root.scale) / 2;
+        y: root.height * (1 - root.scale) / 2;
+        width: root.width * root.scale;
+        height: root.height * root.scale;
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: root.on ? Mix.srgb(root.color, Theme.border, 0.38) : root.hovered ? Theme.border-strong : Theme.border;
+        background: root.on ? root.color.mix(Theme.bg-surface, 0.14) : root.hovered ? Theme.bg-hover : Theme.bg-surface;
+        animate background, border-color { duration: Theme.dur-fast; }
+        clip: true;
+    }
+    row := HorizontalLayout {
+        padding-left: 11px; // 10 px + the 1 px border
+        padding-right: 11px;
+        spacing: 5px;
+        VerticalLayout {
+            alignment: center;
+            Dot {
+                color: root.color;
+                ink: root.on || root.hovered ? Theme.text : Theme.text-secondary;
+            }
+        }
+        Text {
+            text: root.name;
+            font-size: 12px;
+            font-weight: root.on ? 600 : Theme.medium;
+            color: root.on || root.hovered ? Theme.text : Theme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+            animate color { duration: Theme.dur-fast; }
+        }
+        if root.on: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.check;
+                size: 12px;
+                tint: Theme.text;
+            }
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: (fs.has-focus && FocusState.keyboard) || root.preview == Preview.focus;
+        radius: root.height / 2;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// .callout (info), .callout.warn, .callout.danger: a tinted note with a 3 px left stripe.
+// Put its text (and anything else) inside; an icon is optional.
+//   Callout { tone: "warn"; icon: Icons.info; Text { text: "..."; wrap: word-wrap; } }
+export component Callout {
+    vertical-stretch: 0;
+    in property <string> tone: ""; // "", "warn" or "danger"
+    in property <image> icon;
+    // A plain-text body (use children for anything richer).
+    in property <string> text;
+    property <color> stripe: root.tone == "warn" ? Theme.warn : root.tone == "danger" ? Theme.danger : Theme.accent;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: root.tone == "warn" ? Theme.warn-border : root.tone == "danger" ? Theme.danger-border : Theme.accent-border;
+        background: root.tone == "warn" ? Theme.warn-soft : root.tone == "danger" ? Theme.danger-soft : Theme.accent-soft;
+        clip: true;
+        Rectangle {
+            x: 0;
+            width: 3px;
+            background: root.stripe;
+        }
+    }
+    HorizontalLayout {
+        // padding 11px 13px inside the border (3 px on the left)
+        padding-left: 3px + 13px;
+        padding-right: 1px + 13px;
+        // + the half-leading of line-height 1.5 at 12.5px
+        padding-top: 1px + 11px + 12.5px * Theme.half-leading-150;
+        padding-bottom: 1px + 11px + 12.5px * Theme.half-leading-150;
+        spacing: 10px;
+        if root.icon.width > 0: VerticalLayout {
+            alignment: start;
+            padding-top: 2px - 12.5px * Theme.half-leading-150;
+            Icon {
+                source: root.icon;
+                size: 15px;
+                tint: root.stripe;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            if root.text != "": Text {
+                text: root.text;
+                font-size: 12.5px;
+                color: Theme.text;
+                wrap: word-wrap;
+                line-height-factor: Theme.lh-150;
+            }
+            @children
+        }
+    }
+}

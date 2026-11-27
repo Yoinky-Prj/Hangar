@@ -1,0 +1,509 @@
+// Branches.tsx: the Branches section of the detail panels (workspace.css .branch-*): local
+// branches with switch / fast-forward / safe delete, remote-only branches to check out, and
+// the New branch form.
+import { Theme, Ease, Icons, Icon, Button, ButtonKind, ButtonSize, TextField, Checkbox, LinkToggle, Pill, TipTrigger } from "../../kit/kit.slint";
+import { GitStatus, StatusState } from "../../api/types.slint";
+import { BranchesApi, BranchRow, RemoteRow } from "api.slint";
+import { SecTitle, SpinHint } from "common.slint";
+
+// .branch-main: the name line (mono 12px / 600, maybe a pill) and the 11px sub line.
+component BranchMain {
+    in property <string> name;
+    in property <bool> is-default;
+    in property <string> sub;
+    // title= on the sub line (remote branches: the last commit's summary)
+    in property <string> sub-tip;
+    horizontal-stretch: 1;
+    min-width: 0;
+    VerticalLayout {
+        alignment: center;
+        HorizontalLayout {
+            spacing: 6px;
+            height: root.is-default ? 21px : 12px * 1.45;
+            name-box := Rectangle {
+                horizontal-stretch: 0;
+                min-width: 0;
+                preferred-width: name-text.preferred-width;
+                max-width: name-text.preferred-width;
+                name-text := Text {
+                    width: parent.width;
+                    height: parent.height;
+                    text: root.name;
+                    font-family: Theme.mono;
+                    font-size: 12px;
+                    font-weight: 600;
+                    color: Theme.text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                name-ta := TouchArea { }
+                TipTrigger {
+                    text: root.name;
+                    hovered: name-ta.has-hover;
+                    origin: name-box.absolute-position;
+                    owner-width: name-box.width;
+                    owner-height: name-box.height;
+                }
+            }
+            if root.is-default: VerticalLayout {
+                alignment: center;
+                Pill {
+                    min-width: self.preferred-width;
+                    text: "default";
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+        // .branch-sub: 11px muted, margin-top 2
+        Rectangle {
+            height: 2px;
+        }
+        sub-box := Rectangle {
+            height: 11px * 1.45;
+            Text {
+                width: parent.width;
+                height: parent.height;
+                text: root.sub;
+                font-size: 11px;
+                color: Theme.text-muted;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            sub-ta := TouchArea {
+                enabled: root.sub-tip != "";
+            }
+            TipTrigger {
+                text: root.sub-tip;
+                hovered: sub-ta.has-hover;
+                origin: sub-box.absolute-position;
+                owner-width: sub-box.width;
+                owner-height: sub-box.height;
+                mouse-x: sub-ta.mouse-x;
+            }
+        }
+    }
+}
+
+// .branch-row frame: radius 8, subtle border (strong on hover), surface; accent when current.
+// The row's content lies inside its TouchArea, so hovering a button keeps the row's :hover.
+component RowFrame {
+    in property <bool> current;
+    in property <bool> hovered;
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: root.current ? Theme.accent-border : root.hovered ? Theme.border-strong : Theme.border-subtle;
+        background: root.current ? Theme.accent-soft : Theme.bg-surface;
+        animate background, border-color { duration: Theme.dur-fast; }
+    }
+}
+
+// One local branch: icon, name (+ default), sub line, and Fast-forward / Switch / Delete.
+component LocalBranchRow {
+    in property <BranchRow> r;
+    in property <string> default-branch;
+    // BranchesApi.busy and whether this row asks "Delete / Keep"
+    in property <string> busy-key;
+    in property <bool> confirming;
+    callback update();
+    callback switch();
+    callback delete();
+    callback keep();
+    callback ask-delete();
+    property <bool> busy: root.busy-key != "";
+    min-height: body.min-height;
+    preferred-height: body.preferred-height;
+    ta := TouchArea {
+        RowFrame {
+            width: parent.width;
+            height: parent.height;
+            current: root.r.b.current;
+            hovered: ta.has-hover;
+        }
+        body := HorizontalLayout {
+            // padding 8px 10px inside the 1 px border
+            padding-left: 11px;
+            padding-right: 11px;
+            padding-top: 9px;
+            padding-bottom: 9px;
+            spacing: 9px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: root.r.b.current ? Icons.circle-dot : Icons.git-branch;
+                    size: 14px;
+                    tint: root.r.b.current ? Theme.accent : Theme.text-muted;
+                }
+            }
+            BranchMain {
+                name: root.r.b.name;
+                is-default: root.r.b.name == root.default-branch;
+                sub: root.r.sub;
+            }
+            // .branch-actions: gap 4
+            HorizontalLayout {
+                spacing: 4px;
+                horizontal-stretch: 0;
+                if root.r.b.upstream != "" && root.r.b.behind > 0 && root.r.b.ahead <= 0: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: root.r.b.behind;
+                        icon: Icons.arrow-down-to-line;
+                        size: ButtonSize.small;
+                        busy: root.busy-key == "update:" + root.r.b.name;
+                        enabled: !root.busy;
+                        tooltip: root.r.b.current ? "Pull (fast-forward only)" : "Fast-forward " + root.r.b.name + " to " + root.r.b.upstream + " without switching to it";
+                        clicked => {
+                            root.update();
+                        }
+                    }
+                }
+                if !root.r.b.current: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: "Switch";
+                        size: ButtonSize.small;
+                        busy: root.busy-key == "switch:" + root.r.b.name;
+                        enabled: !root.busy;
+                        tooltip: "Switch to this branch";
+                        clicked => {
+                            root.switch();
+                        }
+                    }
+                }
+                if !root.r.b.current && root.confirming: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: "Delete";
+                        size: ButtonSize.small;
+                        kind: ButtonKind.danger;
+                        busy: root.busy-key == "delete:" + root.r.b.name;
+                        enabled: !root.busy;
+                        clicked => {
+                            root.delete();
+                        }
+                    }
+                }
+                if !root.r.b.current && root.confirming: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: "Keep";
+                        size: ButtonSize.small;
+                        clicked => {
+                            root.keep();
+                        }
+                    }
+                }
+                if !root.r.b.current && !root.confirming: VerticalLayout {
+                    alignment: center;
+                    Button {
+                        icon: Icons.trash;
+                        icon-only: true;
+                        size: ButtonSize.small;
+                        kind: ButtonKind.ghost;
+                        enabled: root.r.b.safe-to-delete && !root.busy;
+                        tooltip: root.r.b.safe-to-delete ? "Delete this branch" : "Has commits that aren't pushed or merged, so it can't be deleted here";
+                        label: "Delete this branch";
+                        clicked => {
+                            root.ask-delete();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// One remote-only branch: cloud icon, name, last commit, Check out.
+component RemoteBranchRow {
+    in property <RemoteRow> r;
+    in property <string> busy-key;
+    callback checkout();
+    min-height: body.min-height;
+    preferred-height: body.preferred-height;
+    ta := TouchArea {
+        RowFrame {
+            width: parent.width;
+            height: parent.height;
+            hovered: ta.has-hover;
+        }
+        body := HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 11px;
+            padding-top: 9px;
+            padding-bottom: 9px;
+            spacing: 9px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.cloud;
+                    size: 14px;
+                    tint: Theme.text-muted;
+                }
+            }
+            BranchMain {
+                name: root.r.rb.name;
+                sub: root.r.sub;
+                sub-tip: root.r.rb.last-commit.summary;
+            }
+            VerticalLayout {
+                alignment: center;
+                horizontal-stretch: 0;
+                Button {
+                    text: "Check out";
+                    size: ButtonSize.small;
+                    busy: root.busy-key == "checkout:" + root.r.rb.name;
+                    enabled: root.busy-key == "";
+                    tooltip: "Create a local " + root.r.rb.branch + " that tracks " + root.r.rb.name + ", and switch to it";
+                    clicked => {
+                        root.checkout();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// BranchesSection({ path, owner, status, reload }). The branch list and its actions are in
+// BranchesApi (Rust); the form and the delete confirmation are local state, as in React.
+export component BranchesSection {
+    in property <string> path;
+    in property <string> owner;
+    in property <StatusState> status-state;
+    in property <GitStatus> status;
+    // .dsec margin-top (18, 13 when the window is short)
+    in property <length> gap: 18px;
+
+    property <bool> creating;
+    property <string> new-name;
+    property <bool> switch-to: true;
+    property <string> confirm-delete;
+    property <bool> show-remote;
+    property <bool> busy: BranchesApi.busy != "";
+    // Submodules weren't changed: say so after a switch in a repo with submodules.
+    property <bool> sub-note: root.status-state == StatusState.ok && root.status.submodules > 0;
+    property <bool> ours: BranchesApi.path == root.path;
+
+    // Reload when the repo changes (fetch, pull, switch, commits made elsewhere).
+    property <string> status-key: root.status-state != StatusState.ok ? root.path
+        : root.path + "|" + root.status.branch + "|" + root.status.last-commit.id + "|" + root.status.ahead + "|" + root.status.behind + "|" + (root.status.detached ? "d" : "");
+    changed status-key => {
+        BranchesApi.load(root.path);
+    }
+    init => {
+        BranchesApi.load(root.path);
+    }
+    // finally: setConfirmDelete(null) after every run
+    property <bool> was-busy: root.busy;
+    changed was-busy => {
+        if !self.was-busy {
+            root.confirm-delete = "";
+        }
+    }
+    // a successful create clears the name and closes the form
+    property <int> created: BranchesApi.created;
+    changed created => {
+        root.new-name = "";
+        root.creating = false;
+    }
+
+    function create() {
+        if root.new-name != "" && !root.busy {
+            BranchesApi.create(root.path, root.new-name, root.switch-to, root.owner);
+        }
+    }
+
+
+    col := VerticalLayout {
+        padding-top: root.gap;
+        alignment: start;
+        // .dsec-head
+        HorizontalLayout {
+            spacing: 8px;
+            min-height: 27px;
+            padding-bottom: 8px;
+            SecTitle {
+                text: "BRANCHES";
+                horizontal-stretch: 1;
+            }
+            Button {
+                text: "New branch";
+                icon: Icons.git-branch-plus;
+                size: ButtonSize.small;
+                tooltip: "Create a branch from the current commit";
+                clicked => {
+                    root.creating = !root.creating;
+                }
+            }
+        }
+
+        // .branch-new: the form (panel-reveal 140 ms)
+        if root.creating: VerticalLayout {
+            padding-bottom: 10px;
+            form := Rectangle {
+                property <bool> mounted;
+                property <float> shown: self.mounted ? 1 : 0;
+                animate shown { duration: Theme.d140; easing: Ease.spring; }
+                Timer {
+                    interval: 1ms;
+                    running: !form.mounted;
+                    triggered => {
+                        form.mounted = true;
+                    }
+                }
+                opacity: self.shown;
+                min-height: form-col.min-height;
+                preferred-height: form-col.preferred-height;
+                Rectangle {
+                    y: (1 - form.shown) * 4px;
+                    border-radius: Theme.r-lg;
+                    border-width: 1px;
+                    border-color: Theme.accent-border;
+                    background: Theme.bg-surface;
+                    drop-shadow-offset-y: Theme.shadow-xs.a.y;
+                    drop-shadow-blur: Theme.shadow-xs.a.blur;
+                    drop-shadow-color: Theme.shadow-xs.a.color;
+                }
+                form-col := VerticalLayout {
+                    y: (1 - form.shown) * 4px;
+                    padding: 12px; // 11 px + the 1 px border
+                    spacing: 8px;
+                    name-field := TextField {
+                        mono: true;
+                        placeholder: "feature/my-change";
+                        text <=> root.new-name;
+                        init => {
+                            self.focus();
+                        }
+                        key-pressed(e) => {
+                            if e.text == Key.Return {
+                                root.create();
+                                return accept;
+                            }
+                            if e.text == Key.Escape {
+                                root.creating = false;
+                                return accept;
+                            }
+                            reject
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Checkbox {
+                            min-height: 16px;
+                            text: "Switch to it";
+                            checked <=> root.switch-to;
+                        }
+                        Text {
+                            text: "from " + (root.status.branch != "" ? root.status.branch : "commit " + root.status.last-commit.id);
+                            font-size: 12px;
+                            color: Theme.text-secondary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: "Cancel";
+                                size: ButtonSize.small;
+                                clicked => {
+                                    root.creating = false;
+                                }
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Button {
+                                text: "Create";
+                                size: ButtonSize.small;
+                                kind: ButtonKind.primary;
+                                busy: BranchesApi.busy == "create";
+                                enabled: root.new-name != "" && !root.busy;
+                                clicked => {
+                                    root.create();
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if !root.ours || BranchesApi.state == StatusState.loading: SpinHint {
+            text: "Reading branches…";
+        }
+        if root.ours && BranchesApi.state == StatusState.failed: Text {
+            text: "Couldn't read the branches.";
+            font-size: 12px;
+            color: Theme.text-secondary;
+            height: 12px * 1.5;
+            vertical-alignment: center;
+        }
+        // .branch-list: column, gap 4
+        if root.ours && BranchesApi.state == StatusState.ok: VerticalLayout {
+            spacing: 4px;
+            for r in BranchesApi.local: LocalBranchRow {
+                r: r;
+                default-branch: BranchesApi.list.default-branch;
+                busy-key: BranchesApi.busy;
+                confirming: root.confirm-delete == r.b.name;
+                update => {
+                    BranchesApi.update(root.path, r.b.name, root.owner);
+                }
+                switch => {
+                    BranchesApi.switch-to(root.path, r.b.name, root.owner, root.sub-note);
+                }
+                delete => {
+                    BranchesApi.delete(root.path, r.b.name, root.owner);
+                }
+                keep => {
+                    root.confirm-delete = "";
+                }
+                ask-delete => {
+                    root.confirm-delete = r.b.name;
+                }
+            }
+        }
+
+        if root.ours && BranchesApi.state == StatusState.ok && BranchesApi.remote-only.length > 0: VerticalLayout {
+            // .link-toggle: margin-top 8
+            padding-top: 8px;
+            alignment: start;
+            HorizontalLayout {
+                alignment: start;
+                LinkToggle {
+                    text: (root.show-remote ? "Hide " : "Show ") + BranchesApi.remote-only.length + (BranchesApi.remote-only.length == 1 ? " remote branch" : " remote branches");
+                    icon: root.show-remote ? Icons.chevron-down : Icons.chevron-right;
+                    clicked => {
+                        root.show-remote = !root.show-remote;
+                    }
+                }
+            }
+            if root.show-remote: VerticalLayout {
+                padding-top: 6px;
+                spacing: 4px;
+                for r in BranchesApi.remote-only: RemoteBranchRow {
+                    r: r;
+                    busy-key: BranchesApi.busy;
+                    checkout => {
+                        BranchesApi.checkout-remote(root.path, r.rb.name, root.owner, root.sub-note);
+                    }
+                }
+            }
+        }
+        // .hint, margin-top 6
+        VerticalLayout {
+            padding-top: 6px;
+            Text {
+                text: "Branch counts are as of the last fetch.";
+                font-size: 12px;
+                color: Theme.text-secondary;
+                height: 12px * 1.5;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

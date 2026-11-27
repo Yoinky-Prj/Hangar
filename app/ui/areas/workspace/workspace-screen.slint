@@ -1,0 +1,474 @@
+// WorkspaceScreen.tsx: the main screen. Top bar (the shell's TopBar), sidebar, the list pane
+// with its view bar, and the right-hand panel; plus the row context menu.
+// Grid (workspace.css .shell): 42 px bar, columns 222 / 1fr / 364 (200 / 1fr / 300 at a
+// window 1140 px or narrower).
+import { Theme, Ease, Tone, Icons, Icon, Spinner, Button, ButtonKind, ButtonGroup, ScrollArea, ContextMenu, Dot, FocusOutline, FocusState, TipTrigger } from "../../kit/kit.slint";
+import { App } from "../../shell/app.slint";
+import { TopBar } from "../../shell/chrome.slint";
+import { Section, AccountState, ProjectEntry, Category } from "../../api/types.slint";
+import { WorkspaceApi, DetailKind, ViewKind } from "api.slint";
+import { WsIcons } from "common.slint";
+import { Sidebar } from "sidebar.slint";
+import { ProjectList } from "project-list.slint";
+import { DetailPanel, SubmoduleDetail, Summary } from "detail-panel.slint";
+
+// .btn.bulk inside the .btn-group: Fetch all / Pull all with their progress label. 96 px wide
+// (116 while it runs, in the accent colour); compact under a 540 px pane, icon-only under 390.
+component BulkButton {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> running;
+    in property <bool> enabled: true;
+    in property <bool> divider;
+    in property <string> tooltip;
+    in property <bool> compact;
+    in property <bool> tiny;
+    callback clicked();
+    property <bool> hovered: ta.has-hover && root.enabled;
+    property <bool> pressed: ta.pressed && root.enabled;
+    property <color> ink: root.running ? Theme.accent : Theme.text;
+    property <length> pad: root.tiny ? 0 : root.compact ? 9px : 12px;
+    min-width: root.tiny ? 30px : max(root.compact ? 0 : root.running ? 116px : 96px, row.preferred-width);
+    preferred-width: self.min-width;
+    max-width: root.tiny ? 30px : 100000px;
+    height: 30px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.text;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.clicked();
+    }
+    // :disabled { opacity: .45 } on everything drawn (not on the root: Slint would inline it)
+    Rectangle {
+        opacity: root.enabled ? 1 : 0.45;
+        Rectangle {
+            background: root.pressed ? Theme.bg-active : root.hovered ? Theme.bg-hover : transparent;
+            animate background { duration: Theme.dur-fast; easing: Ease.out; }
+        }
+        if root.divider: Rectangle {
+            x: 0;
+            width: 1px;
+            background: Theme.border;
+        }
+        row := HorizontalLayout {
+            alignment: center;
+            spacing: 6px;
+            padding-left: root.pad;
+            padding-right: root.pad;
+            if root.running: VerticalLayout {
+                alignment: center;
+                Spinner {
+                    size: 14px;
+                    tint: root.ink;
+                }
+            }
+            if !root.running: VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: root.icon;
+                    size: 14px;
+                    tint: root.ink;
+                    tint-duration: Theme.dur-fast;
+                }
+            }
+            if !root.tiny: Text {
+                text: root.text;
+                font-size: root.compact ? 12px : 12.5px;
+                font-weight: Theme.medium;
+                color: root.ink;
+                vertical-alignment: center;
+            }
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: fs.has-focus && FocusState.keyboard;
+        radius: 0;
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        key-released(e) => {
+            if e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+    TipTrigger {
+        text: root.tooltip;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// WorkspaceScreen({ ws, setWs, env, settings, setSettings, onLeave }): all of these are App
+// state; the screen's own state is WorkspaceApi. The window routes Ctrl+F, Ctrl+N and F5 here.
+export component WorkspaceScreen {
+    // Ctrl+F (the window bumps WorkspaceApi.focus-search-requests)
+    property <int> search-requests: WorkspaceApi.focus-search-requests;
+    changed search-requests => {
+        bar.focus-search();
+    }
+    // Repos change while you work elsewhere: refresh when the window regains focus.
+    property <bool> active: App.win-active;
+    changed active => {
+        if self.active {
+            WorkspaceApi.window-focused();
+        }
+    }
+    // Another area changed the projects (Add project) or the categories (Settings).
+    property <[ProjectEntry]> projects: App.projects;
+    changed projects => {
+        WorkspaceApi.projects-changed();
+    }
+    property <[Category]> categories: App.ws.config.categories;
+    changed categories => {
+        WorkspaceApi.config-changed();
+    }
+    // Sidebar's <img src={account.avatarUrl}> (and App.account.avatar, until it is filled)
+    property <string> avatar-url: App.account-state == AccountState.signed-in && (WorkspaceApi.avatar-for != App.account.avatar-url || App.account.avatar.width == 0) ? App.account.avatar-url : "";
+    changed avatar-url => {
+        if self.avatar-url != "" {
+            WorkspaceApi.load-avatar(self.avatar-url);
+        }
+    }
+    init => {
+        if self.avatar-url != "" {
+            WorkspaceApi.load-avatar(self.avatar-url);
+        }
+    }
+    // @media (max-width: 1140px) / (max-height: 640px)
+    property <bool> narrow: root.width <= 1140px;
+    property <bool> short: root.height <= 640px;
+    property <length> side-w: root.narrow ? 200px : 222px;
+    property <length> detail-w: root.narrow ? 300px : 364px;
+    property <length> main-w: root.width - root.side-w - root.detail-w;
+    // @container mainpane (max-width: 540px / 390px)
+    property <bool> pane-compact: root.main-w <= 540px;
+    property <bool> pane-tiny: root.main-w <= 390px;
+    property <bool> searching: WorkspaceApi.search-q != "";
+    // the view bar's badge: icon and tone of the view
+    property <ViewKind> vk: WorkspaceApi.view.kind;
+    property <string> view-tone: root.vk == ViewKind.section ? (WorkspaceApi.view.section == Section.projects ? "projects" : WorkspaceApi.view.section == Section.reference ? "reference" : "archive")
+        : root.vk == ViewKind.unmanaged ? "warn" : "";
+    property <image> view-icon: root.vk == ViewKind.all ? Icons.layers : root.vk == ViewKind.unmanaged ? Icons.folder-search
+        : WorkspaceApi.view.section == Section.projects ? Icons.briefcase : WorkspaceApi.view.section == Section.reference ? Icons.book-open : Icons.archive;
+    property <string> empty-text: root.searching ? "No projects match “" + WorkspaceApi.search-q + "”."
+        : root.vk == ViewKind.section && WorkspaceApi.view.section == Section.archive ? "Nothing archived yet. Archive a project from its right-click menu."
+        : root.vk == ViewKind.category ? "No active projects in this category. Add it from a project's detail panel."
+        : "No projects here yet.";
+    property <bool> empty-add: !root.searching && !(root.vk == ViewKind.section && WorkspaceApi.view.section == Section.archive) && root.vk != ViewKind.category;
+
+    Rectangle {
+        background: Theme.bg-app;
+    }
+    bar := TopBar {
+        x: 0;
+        y: 0;
+        width: root.width;
+        search <=> WorkspaceApi.search;
+        search-edited(t) => {
+            WorkspaceApi.search-changed(t);
+        }
+    }
+    Sidebar {
+        x: 0;
+        y: bar.height;
+        width: root.side-w;
+        height: root.height - bar.height;
+        counts: WorkspaceApi.counts;
+        categories: App.ws.config.categories;
+        view: WorkspaceApi.view;
+        account-state: App.account-state;
+        account: App.account;
+        avatar: WorkspaceApi.avatar;
+        compact: root.short;
+        set-view(v) => {
+            WorkspaceApi.set-view(v);
+        }
+        add-project => {
+            App.open-add-project("github");
+        }
+        add-category => {
+            App.open-settings("categories");
+        }
+        open-settings(tab) => {
+            App.open-settings(tab);
+        }
+    }
+    // <main className="main">: view bar + list
+    main := Rectangle {
+        x: root.side-w;
+        y: bar.height;
+        width: root.main-w;
+        height: root.height - bar.height;
+        background: Theme.bg-surface;
+        // .view-bar: 48 px, padding 0 16, gap 10, border-bottom
+        view-bar := Rectangle {
+            y: 0;
+            height: 48px;
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+            HorizontalLayout {
+                height: parent.height - 1px;
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+                // .view-bar-title: icon, h1, count; gap 8
+                HorizontalLayout {
+                    spacing: 8px;
+                    horizontal-stretch: 0;
+                    min-width: 0;
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 26px;
+                            height: 26px;
+                            border-radius: 7px;
+                            background: Tone.soft(root.view-tone);
+                            if root.vk != ViewKind.category: Icon {
+                                source: root.view-icon;
+                                size: 14px;
+                                tint: Tone.fg(root.view-tone);
+                            }
+                            if root.vk == ViewKind.category: Dot {
+                                color: WorkspaceApi.view-color;
+                                ink: Theme.text-secondary;
+                            }
+                        }
+                    }
+                    title := Rectangle {
+                        min-width: 0;
+                        preferred-width: h1.preferred-width;
+                        max-width: h1.preferred-width;
+                        h1 := Text {
+                            width: parent.width;
+                            height: parent.height;
+                            text: WorkspaceApi.view-label;
+                            font-family: Theme.font-display;
+                            font-size: 15.5px;
+                            font-weight: 650;
+                            letter-spacing: -0.31px;
+                            color: Theme.text;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        title-ta := TouchArea { }
+                        TipTrigger {
+                            text: WorkspaceApi.view-tooltip;
+                            hovered: title-ta.has-hover;
+                            origin: title.absolute-position;
+                            owner-width: title.width;
+                            owner-height: h1.preferred-height;
+                            mouse-x: title-ta.mouse-x;
+                        }
+                    }
+                    // .view-bar-count: padding 2 8, pill, sunken, 11.5px / 600
+                    VerticalLayout {
+                        alignment: center;
+                        count := Rectangle {
+                            width: count-text.preferred-width + 16px;
+                            height: 11.5px * 1.45 + 4px;
+                            border-radius: self.height / 2;
+                            background: Theme.bg-sunken;
+                            count-text := Text {
+                                text: root.searching ? WorkspaceApi.shown-count + " / " + WorkspaceApi.total-in-view : WorkspaceApi.shown-count;
+                                font-size: 11.5px;
+                                font-weight: 600;
+                                color: Theme.text-secondary;
+                                vertical-alignment: center;
+                                horizontal-alignment: center;
+                            }
+                            count-ta := TouchArea { }
+                            TipTrigger {
+                                text: WorkspaceApi.shown-count + " shown";
+                                hovered: count-ta.has-hover;
+                                origin: count.absolute-position;
+                                owner-width: count.width;
+                                owner-height: count.height;
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                // .view-bar-actions: gap 6
+                HorizontalLayout {
+                    spacing: 6px;
+                    horizontal-stretch: 0;
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            property <int> frame: Theme.reduce-motion ? 0 : mod(floor(animation-tick() / 0.85s * 48), 48);
+                            icon: WorkspaceApi.loading ? WsIcons.refresh-cw-frames[self.frame] : Icons.refresh-cw;
+                            icon-only: true;
+                            tooltip: "Refresh (F5)";
+                            label: "Refresh";
+                            clicked => {
+                                WorkspaceApi.refresh();
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        ButtonGroup {
+                            BulkButton {
+                                text: WorkspaceApi.bulk-kind == "fetch" ? "Fetching " + WorkspaceApi.bulk-done + "/" + WorkspaceApi.bulk-total : "Fetch all";
+                                icon: Icons.cloud-download;
+                                running: WorkspaceApi.bulk-kind == "fetch";
+                                enabled: WorkspaceApi.bulk-kind == "";
+                                compact: root.pane-compact;
+                                tiny: root.pane-tiny;
+                                tooltip: "Fetch every repo and submodule that has a remote (archived ones are skipped). Files and branches don't change.";
+                                clicked => {
+                                    WorkspaceApi.run-all("fetch");
+                                }
+                            }
+                            BulkButton {
+                                divider: true;
+                                text: WorkspaceApi.bulk-kind == "pull" ? "Pulling " + WorkspaceApi.bulk-done + "/" + WorkspaceApi.bulk-total : "Pull all";
+                                icon: Icons.arrow-down-to-line;
+                                running: WorkspaceApi.bulk-kind == "pull";
+                                enabled: WorkspaceApi.bulk-kind == "";
+                                compact: root.pane-compact;
+                                tiny: root.pane-tiny;
+                                tooltip: "Fast-forward every repo and submodule that's on a branch with an upstream (archived ones are skipped). Never merges, never overwrites local changes.";
+                                clicked => {
+                                    WorkspaceApi.run-all("pull");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ProjectList {
+            y: view-bar.height;
+            width: parent.width;
+            height: parent.height - view-bar.height;
+            rows: WorkspaceApi.rows;
+            selected: WorkspaceApi.selected;
+            sort: WorkspaceApi.sort;
+            any-cats: WorkspaceApi.any-cats;
+            compact: root.pane-compact;
+            empty-text: root.empty-text;
+            empty-add: root.empty-add;
+            select(k) => {
+                WorkspaceApi.select(k);
+            }
+            toggle(k, how) => {
+                WorkspaceApi.toggle(k, how);
+            }
+            open(k) => {
+                WorkspaceApi.open-row(k);
+            }
+            context(k, x, y) => {
+                WorkspaceApi.context-menu(k, x, y);
+            }
+            set-sort(s) => {
+                WorkspaceApi.set-sort(s);
+            }
+            add-project => {
+                App.open-add-project("github");
+            }
+            key(k) => {
+                WorkspaceApi.list-key(k);
+            }
+        }
+    }
+    // <aside className="detail">: border-left, padding 18 10 28 16 (13 10 20 14 short),
+    // scrollbar-gutter: stable
+    Rectangle {
+        x: root.width - root.detail-w;
+        y: bar.height;
+        width: root.detail-w;
+        height: root.height - bar.height;
+        background: Theme.bg-inspector;
+        Rectangle {
+            x: 0;
+            width: 1px;
+            background: Theme.border;
+        }
+        detail-scroll := ScrollArea {
+            x: 1px;
+            width: parent.width - 1px;
+            content-height: detail-col.preferred-height;
+            detail-col := VerticalLayout {
+                x: 0;
+                width: detail-scroll.inner-width;
+                padding-top: root.short ? 13px : 18px;
+                padding-left: root.short ? 14px : 16px;
+                padding-right: 10px;
+                padding-bottom: root.short ? 20px : 28px;
+                alignment: start;
+                if WorkspaceApi.detail == DetailKind.project: DetailPanel {
+                    item: WorkspaceApi.detail-row;
+                    view: WorkspaceApi.detail-view;
+                    narrow: root.narrow;
+                    compact: root.short;
+                    close => {
+                        WorkspaceApi.select("");
+                    }
+                }
+                if WorkspaceApi.detail == DetailKind.sub: SubmoduleDetail {
+                    item: WorkspaceApi.detail-row;
+                    view: WorkspaceApi.detail-view;
+                    narrow: root.narrow;
+                    compact: root.short;
+                    close => {
+                        WorkspaceApi.select("");
+                    }
+                }
+                if WorkspaceApi.detail == DetailKind.summary: Summary {
+                    ws: App.ws;
+                    counts: WorkspaceApi.counts;
+                    short-path: WorkspaceApi.ws-short-path;
+                    attention: WorkspaceApi.attention;
+                    loading: WorkspaceApi.attention-loading;
+                    compact: root.short;
+                    select(k) => {
+                        WorkspaceApi.select-from-summary(k);
+                    }
+                    copy-path(p) => {
+                        WorkspaceApi.copy-path(p);
+                    }
+                }
+            }
+        }
+    }
+    if WorkspaceApi.menu-open: ContextMenu {
+        at-x: WorkspaceApi.menu-x;
+        at-y: WorkspaceApi.menu-y;
+        items: WorkspaceApi.menu-items;
+        closed => {
+            WorkspaceApi.menu-open = false;
+        }
+        activated(id) => {
+            WorkspaceApi.menu-activated(id);
+        }
+    }
+}

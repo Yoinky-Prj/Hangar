@@ -1,0 +1,164 @@
+// The app's root: everything the Rust side can reach is exported here.
+//
+// REGISTRATION: each phase-1 area owns exactly one `export { ... } from` line below (its
+// globals). Add a new global of your area to your own line; touch nothing else here.
+// Structs and enums don't need exporting: Slint generates every type the UI uses.
+import { Theme, Icons, TipState, Overlay, FocusState, ToastStack, TooltipLayer } from "kit/kit.slint";
+import { App, Caption, Route } from "shell/app.slint";
+import { WorkspaceScreen } from "areas/workspace/workspace-screen.slint";
+import { WorkspaceApi } from "areas/workspace/api.slint";
+import { AddProjectDialog } from "areas/add-project/add-project-dialog.slint";
+import { AddProjectApi } from "areas/add-project/api.slint";
+import { SettingsDialog } from "areas/settings/settings-dialog.slint";
+import { SettingsApi } from "areas/settings/api.slint";
+import { Splash, StartError, EnvBlocker, WorkspacePicker } from "areas/start/start-screens.slint";
+import { WorkspaceSwitcherPopover } from "areas/start/workspace-switcher.slint";
+import { WorkspaceSetupDialog, CloseGuardDialog } from "areas/start/dialogs.slint";
+import { UpdateDialog } from "areas/start/update.slint";
+import { SwitcherApi, SetupApi, UpdateApi, CloseGuardApi } from "areas/start/api.slint";
+
+// ---- foundation globals ----
+export { Theme, Icons, TipState, Overlay, FocusState, App, Caption }
+// ---- area registration lines (one per area) ----
+export { WorkspaceApi, BranchesApi } from "areas/workspace/api.slint"; // area: workspace
+export { AddProjectApi } from "areas/add-project/api.slint"; // area: add-project
+export { SettingsApi } from "areas/settings/api.slint"; // area: settings
+export { PickerApi, SwitcherApi, SetupApi, UpdateApi, AboutApi, CloseGuardApi, StartUtil } from "areas/start/api.slint"; // area: start
+// ---- the gallery (--gallery) ----
+export { GalleryWindow } from "gallery/gallery.slint";
+
+export component AppWindow inherits Window {
+    // launch::window_title(): "<workspace> — Hangar" (taskbar thumbnails, Alt+Tab)
+    in property <string> window-title: "Hangar";
+    title: root.window-title;
+    icon: @image-url("../assets/app-icon.png");
+    no-frame: true;
+    preferred-width: 1320px;
+    preferred-height: 820px;
+    min-width: 960px;
+    min-height: 540px;
+    background: Theme.bg-app;
+    default-font-family: Theme.font-sans;
+    default-font-size: 13px;
+
+    // A dialog is open: the screen behind doesn't react to shortcuts.
+    property <bool> any-dialog: SetupApi.open || AddProjectApi.open || SettingsApi.open || UpdateApi.dialog-open || CloseGuardApi.asking;
+    changed any-dialog => {
+        if !self.any-dialog {
+            keys.focus();
+        }
+    }
+    changed width => {
+        Overlay.window-width = self.width;
+        TipState.window-width = self.width;
+    }
+    changed height => {
+        Overlay.window-height = self.height;
+        TipState.window-height = self.height;
+    }
+    init => {
+        Overlay.window-width = self.width;
+        Overlay.window-height = self.height;
+        TipState.window-width = self.width;
+        TipState.window-height = self.height;
+        keys.focus();
+    }
+
+    keys := FocusScope {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        // Window-level shortcuts (WorkspaceScreen.tsx's keydown listener): seen before the
+        // focused element. F5 is always swallowed; with a dialog open nothing happens.
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape && SwitcherApi.open {
+                SwitcherApi.open = false;
+                return accept;
+            }
+            let ctrl = e.modifiers.control && !e.modifiers.alt;
+            let f = ctrl && (e.text == "f" || e.text == "F");
+            let n = ctrl && (e.text == "n" || e.text == "N");
+            if !(f || n || e.text == Key.F5) {
+                return reject;
+            }
+            if root.any-dialog || App.route != Route.workspace {
+                return e.text == Key.F5 ? accept : reject;
+            }
+            if e.text == Key.F5 {
+                WorkspaceApi.refresh();
+            } else if f {
+                WorkspaceApi.focus-search-requests += 1;
+            } else {
+                App.open-add-project("github");
+            }
+            accept
+        }
+
+        // ---- the route ----
+        if App.route == Route.splash: Splash {
+            width: root.width;
+            height: root.height;
+        }
+        if App.route == Route.start-error: StartError {
+            width: root.width;
+            height: root.height;
+        }
+        if App.route == Route.env-blocker: EnvBlocker {
+            width: root.width;
+            height: root.height;
+        }
+        if App.route == Route.picker: WorkspacePicker {
+            width: root.width;
+            height: root.height;
+        }
+        if App.route == Route.workspace: WorkspaceScreen {
+            width: root.width;
+            height: root.height;
+        }
+
+        // ---- floating layers, in React's z-index order ----
+        // .ws-pop (45)
+        if SwitcherApi.open && App.route == Route.workspace: WorkspaceSwitcherPopover {
+            width: root.width;
+            height: root.height;
+            window-width: root.width;
+            window-height: root.height;
+        }
+        // modals (50)
+        if SetupApi.open: WorkspaceSetupDialog {
+            area-width: root.width;
+            area-height: root.height;
+        }
+        if AddProjectApi.open: AddProjectDialog {
+            area-width: root.width;
+            area-height: root.height;
+        }
+        if SettingsApi.open: SettingsDialog {
+            area-width: root.width;
+            area-height: root.height;
+        }
+        // update dialog (80), close guard (90)
+        if UpdateApi.dialog-open: UpdateDialog {
+            area-width: root.width;
+            area-height: root.height;
+        }
+        if CloseGuardApi.asking: CloseGuardDialog {
+            area-width: root.width;
+            area-height: root.height;
+        }
+        // toasts (100), tooltip (120)
+        ToastStack {
+            width: root.width;
+            height: root.height;
+            items: App.toasts;
+            dismiss(id) => {
+                App.dismiss-toast(id);
+            }
+        }
+        TooltipLayer {
+            width: root.width;
+            height: root.height;
+        }
+    }
+}

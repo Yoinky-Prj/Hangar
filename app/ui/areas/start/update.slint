@@ -1,0 +1,238 @@
+// Update.tsx: the title bar's Update button and the update dialog (UpdateDialog).
+// AboutTab and MarkdownNotes are in about.slint / markdown.slint.
+import { Theme, Ease, Icons, Icon, Preview, FocusState, FocusOutline, TipTrigger, Button, ButtonKind, Modal, ModalBody, Pill, Callout, ProgressBar } from "../../kit/kit.slint";
+import { App } from "../../shell/app.slint";
+import { UpdateApi, UpdatePhase, StartUtil } from "api.slint";
+import { LineText, WrapText } from "parts.slint";
+import { MarkdownNotes } from "markdown.slint";
+import { FlexFooter } from "footer.slint";
+
+// <UpdateButton />: `.btn.small.update-btn`, shown in both title bars when an installed copy
+// has a newer release waiting. Opens the update dialog.
+export component UpdateButton {
+    in property <Preview> preview: Preview.none;
+    // Gallery: show it even without an update.
+    in property <bool> force-shown;
+    property <bool> shown: root.force-shown || (App.update-loaded && App.update.installed && App.update.has-available);
+    property <bool> hovered: ta.has-hover || root.preview == Preview.hover;
+    visible: root.shown;
+    width: root.shown ? row.preferred-width + 6px : 0;
+    height: 25px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: "Update";
+    accessible-action-default => {
+        App.open-update-dialog();
+    }
+    Rectangle {
+        width: parent.width - 6px; // margin-right: 6px
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: root.hovered ? Theme.ok : Theme.ok-border;
+        background: root.hovered ? Theme.ok : Theme.ok-soft;
+        animate background, border-color { duration: Theme.dur-fast; easing: Ease.out; }
+        row := HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 11px;
+            spacing: 5px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.circle-arrow-up;
+                    size: 13px;
+                    tint: root.hovered ? Theme.update-hover-text : Theme.ok;
+                    tint-duration: Theme.dur-fast;
+                }
+            }
+            Text {
+                text: "Update";
+                font-size: 11.5px;
+                font-weight: 600;
+                color: root.hovered ? Theme.update-hover-text : Theme.ok;
+                vertical-alignment: center;
+                animate color { duration: Theme.dur-fast; easing: Ease.out; }
+            }
+        }
+        FocusOutline {
+            width: parent.width;
+            height: parent.height;
+            shown: (fs.has-focus && FocusState.keyboard) || root.preview == Preview.focus;
+            radius: parent.height / 2;
+        }
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space {
+                App.open-update-dialog();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        width: parent.width - 6px;
+        x: 0;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            App.open-update-dialog();
+        }
+    }
+    TipTrigger {
+        text: "Hangar " + App.update.available.version + " is available (you have " + App.update.current + ")";
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width - 6px;
+        owner-height: root.height;
+    }
+}
+
+// .update-compare: installed version → new version, and the release date.
+component Compare {
+    in property <string> current;
+    in property <string> next;
+    in property <string> date;
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.bg-surface;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 11px;
+        padding-bottom: 11px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Pill {
+                text: root.current;
+                mono: true;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.arrow-right;
+                size: 14px;
+                tint: Theme.text-muted;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Pill {
+                text: root.next;
+                tone: "ok";
+                mono: true;
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        if root.date != "": LineText {
+            text: "Released " + root.date;
+            font-size: 11.5px;
+            color: Theme.text-muted;
+        }
+    }
+}
+
+// <UpdateDialog current info onClose />: z-index 80, above Settings. Locked while it
+// downloads and installs; refuses while jobs run in this window.
+export component UpdateDialog inherits Modal {
+    property <bool> working: UpdateApi.phase != UpdatePhase.ask;
+    property <bool> busy-jobs: App.jobs.length > 0;
+    property <string> version: App.update.available.version;
+    property <string> date: StartUtil.short-date(App.update.available.date);
+    // Math.round(done / total * 100), capped at 100; null (indeterminate) without a total
+    property <float> pct: UpdateApi.total > 0 ? min(100, round(UpdateApi.done / UpdateApi.total * 100)) : -1;
+    title: "Update to Hangar " + root.version;
+    dialog-width: 540px;
+    locked: root.working;
+    close => {
+        UpdateApi.close-dialog();
+    }
+    // .modal-lock: the body is inert and faded while it downloads and installs
+    ModalBody {
+        locked: root.working;
+        Compare {
+            current: App.update.current;
+            next: root.version;
+            date: root.date;
+        }
+        Rectangle {
+            height: 12px;
+        }
+        if App.update.available.notes != "": VerticalLayout {
+            padding-bottom: 12px;
+            MarkdownNotes {
+                text: App.update.available.notes;
+                box-max: 240px;
+            }
+        }
+        WrapText {
+            text: "Hangar downloads the update, installs it, and restarts where you left off. Your workspaces and settings stay as they are.";
+            font-size: 12px;
+            lh: 1.5;
+            color: Theme.text-secondary;
+        }
+        if root.busy-jobs: VerticalLayout {
+            padding-top: 12px;
+            Callout {
+                tone: "warn";
+                text: "Still running in this window: " + UpdateApi.running + ". Let it finish (or cancel it) first.";
+            }
+        }
+        if UpdateApi.error != "": VerticalLayout {
+            padding-top: 12px;
+            Callout {
+                tone: "danger";
+                text: UpdateApi.error;
+            }
+        }
+    }
+    FlexFooter {
+        if root.working: VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0;
+            alignment: center;
+            ProgressBar {
+                value: root.pct < 0 ? -1 : root.pct / 100;
+            }
+            Rectangle {
+                height: 4px;
+            }
+            WrapText {
+                text: UpdateApi.phase == UpdatePhase.installing ? "Installing Hangar " + root.version + "; it reopens in a moment…" : UpdateApi.total > 0 ? "Downloading " + StartUtil.fmt-bytes(UpdateApi.done) + " of " + StartUtil.fmt-bytes(UpdateApi.total) : "Downloading…";
+                font-size: 12px;
+                lh: 1.5;
+                color: Theme.text-secondary;
+            }
+        }
+        if !root.working: Rectangle {
+            horizontal-stretch: 1;
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Later";
+                enabled: !root.working;
+                clicked => {
+                    UpdateApi.close-dialog();
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Restart and update";
+                icon: Icons.rotate-cw;
+                busy: root.working;
+                kind: ButtonKind.primary;
+                enabled: !root.working && !root.busy-jobs;
+                clicked => {
+                    UpdateApi.install();
+                }
+            }
+        }
+    }
+}

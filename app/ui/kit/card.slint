@@ -1,0 +1,272 @@
+// .card, .kv, .progress (determinate and indeterminate), JobBar (common.tsx), kbd,
+// .empty and .panel-card.
+import { Theme, Ease } from "../theme.slint";
+import { Specular, Shadow } from "base.slint";
+import { Icon } from "icon.slint";
+
+// .card: 12 px radius surface with the xs shadow and specular edge, 14 / 16 px padding.
+// `title` is its h4. Children stack vertically.
+export component Card {
+    vertical-stretch: 0;
+    in property <string> title;
+    in property <length> spacing: 0;
+    in property <length> padding-x: 16px;
+    in property <length> padding-y: 14px;
+    Rectangle {
+        border-radius: Theme.r-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.bg-surface;
+        drop-shadow-offset-y: Theme.shadow-xs.a.y;
+        drop-shadow-blur: Theme.shadow-xs.a.blur;
+        drop-shadow-color: Theme.shadow-xs.a.color;
+        Specular {
+            width: parent.width;
+            height: parent.height;
+            radius: Theme.r-lg;
+        }
+    }
+    VerticalLayout {
+        padding-left: root.padding-x + 1px; // inside the 1 px border
+        padding-right: root.padding-x + 1px;
+        padding-top: root.padding-y + 1px;
+        padding-bottom: root.padding-y + 1px;
+        spacing: root.spacing;
+        alignment: start;
+        if root.title != "": Text {
+            text: root.title;
+            font-size: 13.5px;
+            font-weight: 600;
+            color: Theme.text;
+        }
+        if root.title != "": Rectangle {
+            height: 6px;
+        }
+        @children
+    }
+}
+
+// One row of a .kv grid: 82 px muted key, wrapping value.
+export component KvRow {
+    vertical-stretch: 0;
+    in property <string> key;
+    in property <string> value;
+    in property <bool> mono;
+    in property <length> key-width: 82px;
+    HorizontalLayout {
+        spacing: 10px;
+        Text {
+            width: root.key-width;
+            text: root.key;
+            font-size: 12px;
+            color: Theme.text-muted;
+            vertical-alignment: top;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.value;
+            font-size: root.mono ? 12px : 12.5px;
+            font-family: root.mono ? Theme.mono : Theme.font-sans;
+            color: Theme.text;
+            wrap: char-wrap; // overflow-wrap: anywhere
+        }
+        @children
+    }
+}
+
+// CSS cubic-bezier(.42, 0, .58, 1) (ease-in-out) at t, by Newton's method, unrolled (Slint
+// functions have no loops). Used by the indeterminate progress bar's slide.
+//
+// CAUTION: the Slint compiler inlines function calls by substituting the argument expression,
+// so nesting calls (f(f(f(x)))) grows the generated Rust exponentially: an earlier version of
+// this function produced 104 MB of Rust and made rustc use all 64 GB of RAM. Feed each step
+// through a `let`, as below, so every call gets a plain variable.
+global EaseInOut {
+    pure function step(s: float, t: float) -> float {
+        let x = 3 * (1 - s) * (1 - s) * s * 0.42 + 3 * (1 - s) * s * s * 0.58 + s * s * s;
+        let dx = 3 * (1 - s) * (1 - s) * 0.42 + 6 * (1 - s) * s * 0.16 + 3 * s * s * 0.42;
+        return clamp(s - (x - t) / max(0.0001, dx), 0, 1);
+    }
+    public pure function at(t: float) -> float {
+        let s1 = self.step(t, t);
+        let s2 = self.step(s1, t);
+        let s3 = self.step(s2, t);
+        let s4 = self.step(s3, t);
+        return 3 * (1 - s4) * s4 * s4 + s4 * s4 * s4;
+    }
+}
+
+// .progress: a 6 px pill track. `value` 0..1 fills it (160 ms ease-out); a negative value is
+// the indeterminate bar (34 % wide, sliding across every 1.15 s; still with reduce-motion).
+export component ProgressBar {
+    in property <float> value: -1;
+    property <bool> indeterminate: root.value < 0;
+    property <length> track: root.width - 2px;
+    property <float> pct: clamp(root.value, 0, 1);
+    animate pct { duration: Theme.d160; easing: Ease.out; }
+    // 0..1 through the slide; only depends on the clock while indeterminate and moving.
+    property <float> phase: root.indeterminate && Theme.motion ? mod(animation-tick() / 1.15s, 1) : 0;
+    property <length> bar-w: root.track * 0.34;
+    height: 6px;
+    accessible-role: AccessibleRole.progress-indicator;
+    accessible-value: root.indeterminate ? "" : round(root.pct * 100) + "%";
+    Rectangle {
+        border-radius: self.height / 2;
+        background: Theme.bg-sunken;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+    }
+    Rectangle {
+        x: 1px;
+        y: 1px;
+        width: root.track;
+        height: root.height - 2px;
+        border-radius: self.height / 2;
+        clip: true;
+        Rectangle {
+            // translateX(-110%) -> translateX(340%) of its own width
+            x: root.indeterminate ? (Theme.motion ? root.bar-w * (-1.1 + 4.5 * EaseInOut.at(root.phase)) : 0) : 0;
+            width: root.indeterminate ? root.bar-w : root.track * root.pct;
+            height: parent.height;
+            border-radius: self.height / 2;
+            background: @linear-gradient(90deg, Theme.accent-solid 0%, Theme.accent 100%);
+        }
+    }
+}
+
+// JobBar (common.tsx): a progress bar with its label under it ("Receiving objects 40 %").
+export component JobBar {
+    vertical-stretch: 0;
+    in property <float> value: -1;
+    in property <string> label: "Starting…";
+    VerticalLayout {
+        spacing: 4px;
+        ProgressBar {
+            value: root.value;
+        }
+        Text {
+            text: root.label;
+            font-size: 12px;
+            color: Theme.text-secondary;
+            overflow: elide;
+        }
+    }
+}
+
+// <kbd> as in the shortcuts card (.kbd-bar kbd): strong border, surface, 10.5px / 600.
+export component Kbd inherits Rectangle {
+    in property <string> text;
+    height: 17px;
+    min-width: label.preferred-width + 12px;
+    preferred-width: label.preferred-width + 12px;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.border-strong;
+    background: Theme.bg-surface;
+    label := Text {
+        text: root.text;
+        font-family: Theme.font-sans;
+        font-size: 10.5px;
+        font-weight: 600;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+}
+
+// .empty: a centred icon tile, a message and optional actions (children), at least 220 px
+// high. Text lines are text-secondary and centred.
+export component EmptyState {
+    in property <image> icon;
+    in property <string> text;
+    min-height: 220px;
+    VerticalLayout {
+        alignment: center;
+        padding-top: 36px;
+        padding-bottom: 36px;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 10px;
+        if root.icon.width > 0: HorizontalLayout {
+            alignment: center;
+            padding-bottom: 2px;
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                border-radius: 14px;
+                background: Theme.bg-sunken;
+                border-width: 1px;
+                border-color: Theme.border;
+                Icon {
+                    source: root.icon;
+                    size: 22px;
+                    tint: Theme.text-muted;
+                }
+            }
+        }
+        if root.text != "": Text {
+            text: root.text;
+            font-size: 13px;
+            color: Theme.text-secondary;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: center;
+            @children
+        }
+    }
+}
+
+// .panel-card (start.css): the centred card of the start screens. 24 px padding, strong
+// border, the lg shadow, and panel-reveal on mount (180 ms spring: fade in, rise 4 px).
+export component PanelCard {
+    in property <length> inset: 24px;
+    in property <length> spacing: 0;
+    property <bool> mounted;
+    property <float> shown: root.mounted ? 1 : 0;
+    property <length> rise: (1 - root.shown) * 4px;
+    animate shown { duration: Theme.dur-med; easing: Ease.spring; }
+    min-width: body.min-width;
+    preferred-width: body.preferred-width;
+    min-height: body.min-height;
+    preferred-height: body.preferred-height;
+    opacity: root.shown;
+    Timer {
+        interval: 1ms;
+        running: !root.mounted;
+        triggered => {
+            root.mounted = true;
+        }
+    }
+    Shadow {
+        y: root.rise;
+        width: root.width;
+        height: root.height;
+        elevation: Theme.shadow-lg;
+        radius: Theme.r-xl;
+        fill: Theme.bg-elevated;
+    }
+    Rectangle {
+        y: root.rise;
+        width: root.width;
+        height: root.height;
+        border-radius: Theme.r-xl;
+        border-width: 1px;
+        border-color: Theme.border-strong;
+        background: Theme.bg-elevated;
+        Specular {
+            width: parent.width;
+            height: parent.height;
+            radius: Theme.r-xl;
+        }
+    }
+    body := VerticalLayout {
+        y: root.rise;
+        width: root.width;
+        height: root.height;
+        padding: root.inset + 1px; // inside the 1 px border
+        spacing: root.spacing;
+        @children
+    }
+}

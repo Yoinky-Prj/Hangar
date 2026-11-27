@@ -1,0 +1,578 @@
+// The workspace area's own building blocks: the turning refresh icon, tooltip zones inside
+// list rows, StatusBadges (common.tsx), and the detail panel's section heading, card, path bar
+// and kv cells (workspace.css .dsec h3, .dsec-card, .path-bar, primitives.css .kv).
+import { Theme, Ease, Mix, Icons, Icon, Spinner, Pill, TipTrigger, FocusOutline, FocusState } from "../../kit/kit.slint";
+import { GitStatus, StatusState } from "../../api/types.slint";
+
+// <RefreshCw className="spin">: the software renderer can't rotate, so the icon turns through
+// pre-rotated frames (icons/refresh-cw-*.svg, 7.5° apart, like the kit's loader frames).
+export global WsIcons {
+    out property <[image]> refresh-cw-frames: [
+        @image-url("icons/refresh-cw-0000.svg"),
+        @image-url("icons/refresh-cw-0075.svg"),
+        @image-url("icons/refresh-cw-0150.svg"),
+        @image-url("icons/refresh-cw-0225.svg"),
+        @image-url("icons/refresh-cw-0300.svg"),
+        @image-url("icons/refresh-cw-0375.svg"),
+        @image-url("icons/refresh-cw-0450.svg"),
+        @image-url("icons/refresh-cw-0525.svg"),
+        @image-url("icons/refresh-cw-0600.svg"),
+        @image-url("icons/refresh-cw-0675.svg"),
+        @image-url("icons/refresh-cw-0750.svg"),
+        @image-url("icons/refresh-cw-0825.svg"),
+        @image-url("icons/refresh-cw-0900.svg"),
+        @image-url("icons/refresh-cw-0975.svg"),
+        @image-url("icons/refresh-cw-1050.svg"),
+        @image-url("icons/refresh-cw-1125.svg"),
+        @image-url("icons/refresh-cw-1200.svg"),
+        @image-url("icons/refresh-cw-1275.svg"),
+        @image-url("icons/refresh-cw-1350.svg"),
+        @image-url("icons/refresh-cw-1425.svg"),
+        @image-url("icons/refresh-cw-1500.svg"),
+        @image-url("icons/refresh-cw-1575.svg"),
+        @image-url("icons/refresh-cw-1650.svg"),
+        @image-url("icons/refresh-cw-1725.svg"),
+        @image-url("icons/refresh-cw-1800.svg"),
+        @image-url("icons/refresh-cw-1875.svg"),
+        @image-url("icons/refresh-cw-1950.svg"),
+        @image-url("icons/refresh-cw-2025.svg"),
+        @image-url("icons/refresh-cw-2100.svg"),
+        @image-url("icons/refresh-cw-2175.svg"),
+        @image-url("icons/refresh-cw-2250.svg"),
+        @image-url("icons/refresh-cw-2325.svg"),
+        @image-url("icons/refresh-cw-2400.svg"),
+        @image-url("icons/refresh-cw-2475.svg"),
+        @image-url("icons/refresh-cw-2550.svg"),
+        @image-url("icons/refresh-cw-2625.svg"),
+        @image-url("icons/refresh-cw-2700.svg"),
+        @image-url("icons/refresh-cw-2775.svg"),
+        @image-url("icons/refresh-cw-2850.svg"),
+        @image-url("icons/refresh-cw-2925.svg"),
+        @image-url("icons/refresh-cw-3000.svg"),
+        @image-url("icons/refresh-cw-3075.svg"),
+        @image-url("icons/refresh-cw-3150.svg"),
+        @image-url("icons/refresh-cw-3225.svg"),
+        @image-url("icons/refresh-cw-3300.svg"),
+        @image-url("icons/refresh-cw-3375.svg"),
+        @image-url("icons/refresh-cw-3450.svg"),
+        @image-url("icons/refresh-cw-3525.svg"),
+    ];
+}
+
+// A title= zone inside a list row. It shows its own tooltip and hands presses on to the row
+// (React's row listens to mousedown / dblclick / contextmenu on everything inside it).
+export component RowTip inherits TouchArea {
+    in property <string> tip;
+    // A press (down / up of any button) at window position (x, y).
+    callback press(PointerEvent, length, length);
+    callback double();
+    // Hover in / out, so the row can hand its own tooltip over.
+    callback hover(bool);
+    property <bool> h: self.has-hover;
+    changed h => {
+        root.hover(self.h);
+    }
+    pointer-event(e) => {
+        root.press(e, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+    }
+    double-clicked => {
+        root.double();
+    }
+    TipTrigger {
+        text: root.tip;
+        hovered: root.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: root.mouse-x;
+    }
+}
+
+// A .pill with a title= inside a list row.
+export component TipPill {
+    in property <string> text;
+    in property <string> tone;
+    in property <bool> dot;
+    in property <string> tip;
+    callback press(PointerEvent, length, length);
+    callback double();
+    callback hover(bool);
+    // white-space: nowrap: a pill never shrinks; the cell clips what doesn't fit
+    min-width: p.preferred-width;
+    preferred-width: p.preferred-width;
+    max-width: p.preferred-width;
+    height: 21px;
+    p := Pill {
+        width: root.width;
+        height: root.height;
+        text: root.text;
+        tone: root.tone;
+        dot: root.dot;
+    }
+    RowTip {
+        width: parent.width;
+        height: parent.height;
+        tip: root.tip;
+        press(e, x, y) => {
+            root.press(e, x, y);
+        }
+        double => {
+            root.double();
+        }
+        hover(h) => {
+            root.hover(h);
+        }
+    }
+}
+
+// .pill.branch-pill inside a list row (with its title=): 52..112 px, the name elided.
+component RowBranchPill {
+    in property <string> branch;
+    in property <string> tip;
+    callback press(PointerEvent, length, length);
+    callback double();
+    callback hover(bool);
+    min-width: 52px;
+    preferred-width: min(112px, row.preferred-width);
+    max-width: 112px;
+    height: 21px;
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.bg-surface;
+    }
+    row := HorizontalLayout {
+        padding-left: 8px; // 7 px + the 1 px border
+        padding-right: 8px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.git-branch;
+                size: 11px;
+                tint: Theme.text-secondary;
+            }
+        }
+        Text {
+            text: root.branch;
+            font-family: Theme.mono;
+            font-size: 10.5px;
+            font-weight: Theme.medium;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    RowTip {
+        width: parent.width;
+        height: parent.height;
+        tip: root.tip;
+        press(e, x, y) => {
+            root.press(e, x, y);
+        }
+        double => {
+            root.double();
+        }
+        hover(h) => {
+            root.hover(h);
+        }
+    }
+}
+
+// A .pill that never shrinks (white-space: nowrap), without a title.
+export component FixedPill inherits Pill {
+    min-width: self.preferred-width;
+    max-width: self.preferred-width;
+}
+
+// common.tsx StatusBadges({ isGit, status, subs }) for a list row: branch (when it isn't the
+// remote's default), no commits, conflicts, changes, unpushed, behind, submodules, or Clean.
+// `compact` is the narrow list (container <= 540 px): no branch pill, no " changed".
+export component StatusBadges inherits HorizontalLayout {
+    in property <bool> is-git;
+    in property <StatusState> state;
+    in property <GitStatus> status;
+    // The "subs" pill: its title ("" = none) and whether it is warn.
+    in property <string> subs-title;
+    in property <bool> subs-warn;
+    in property <bool> compact;
+    callback press(PointerEvent, length, length);
+    callback double();
+    callback hover(bool);
+    property <bool> ok: root.is-git && root.state == StatusState.ok;
+    property <int> n: root.status.staged + root.status.modified + root.status.untracked + root.status.conflicted;
+    property <string> plus: root.status.unpushed-capped ? "+" : "";
+    property <bool> on-other-branch: !root.status.detached && root.status.branch != "" && root.status.default-branch != "" && root.status.branch != root.status.default-branch;
+    property <bool> clean: !root.status.unborn && root.status.conflicted == 0 && root.n == 0 && root.status.unpushed == 0 && root.status.behind <= 0 && root.subs-title == "";
+    spacing: 4px;
+    alignment: start;
+    if !root.is-git: Text {
+        text: "Not a git repo";
+        font-size: 13px;
+        color: Theme.text-muted;
+        vertical-alignment: center;
+    }
+    if root.is-git && root.state == StatusState.loading: VerticalLayout {
+        alignment: center;
+        Spinner {
+            size: 14px;
+            tint: Theme.text-muted;
+        }
+    }
+    if root.is-git && root.state == StatusState.failed: VerticalLayout {
+        alignment: center;
+        FixedPill {
+            text: "Can't read repo";
+            tone: "danger";
+        }
+    }
+    if root.ok && root.status.detached: VerticalLayout {
+        alignment: center;
+        TipPill {
+            text: "detached";
+            tip: "Not on a branch (detached HEAD)";
+            press(e, x, y) => {
+                root.press(e, x, y);
+            }
+            double => {
+                root.double();
+            }
+            hover(h) => {
+                root.hover(h);
+            }
+        }
+    }
+    if root.ok && root.on-other-branch && !root.compact: VerticalLayout {
+        alignment: center;
+        RowBranchPill {
+            branch: root.status.branch;
+            tip: "On branch " + root.status.branch + " (the default is " + root.status.default-branch + ")";
+            press(e, x, y) => {
+                root.press(e, x, y);
+            }
+            double => {
+                root.double();
+            }
+            hover(h) => {
+                root.hover(h);
+            }
+        }
+    }
+    if root.ok && root.status.unborn: VerticalLayout {
+        alignment: center;
+        FixedPill {
+            text: "No commits yet";
+        }
+    }
+    if root.ok && root.status.conflicted > 0: VerticalLayout {
+        alignment: center;
+        FixedPill {
+            text: root.status.conflicted + " conflicts";
+            tone: "danger";
+        }
+    }
+    if root.ok && root.n > 0: VerticalLayout {
+        alignment: center;
+        TipPill {
+            text: root.compact ? root.n : root.n + " changed";
+            tone: "warn";
+            dot: true;
+            tip: root.status.staged + " staged · " + root.status.modified + " modified · " + root.status.untracked + " untracked";
+            press(e, x, y) => {
+                root.press(e, x, y);
+            }
+            double => {
+                root.double();
+            }
+            hover(h) => {
+                root.hover(h);
+            }
+        }
+    }
+    if root.ok && root.status.unpushed > 0 && root.status.remotes.length > 0: VerticalLayout {
+        alignment: center;
+        TipPill {
+            text: "↑" + root.status.unpushed + root.plus;
+            tone: "accent";
+            tip: root.status.unpushed + root.plus + (root.status.unpushed == 1 ? " commit" : " commits") + " not on any remote branch";
+            press(e, x, y) => {
+                root.press(e, x, y);
+            }
+            double => {
+                root.double();
+            }
+            hover(h) => {
+                root.hover(h);
+            }
+        }
+    }
+    if root.ok && root.status.unpushed > 0 && root.status.remotes.length == 0: VerticalLayout {
+        alignment: center;
+        TipPill {
+            text: root.status.unpushed + root.plus + " local";
+            tone: "violet";
+            tip: "This repo has no remote, so these commits only exist here";
+            press(e, x, y) => {
+                root.press(e, x, y);
+            }
+            double => {
+                root.double();
+            }
+            hover(h) => {
+                root.hover(h);
+            }
+        }
+    }
+    if root.ok && root.status.behind > 0: VerticalLayout {
+        alignment: center;
+        TipPill {
+            text: "↓" + root.status.behind;
+            tone: "teal";
+            tip: "Commits on the upstream you don't have";
+            press(e, x, y) => {
+                root.press(e, x, y);
+            }
+            double => {
+                root.double();
+            }
+            hover(h) => {
+                root.hover(h);
+            }
+        }
+    }
+    if root.ok && root.subs-title != "": VerticalLayout {
+        alignment: center;
+        TipPill {
+            text: "subs";
+            tone: root.subs-warn ? "warn" : "";
+            tip: root.subs-title;
+            press(e, x, y) => {
+                root.press(e, x, y);
+            }
+            double => {
+                root.double();
+            }
+            hover(h) => {
+                root.hover(h);
+            }
+        }
+    }
+    if root.ok && root.clean: VerticalLayout {
+        alignment: center;
+        FixedPill {
+            text: "Clean";
+            tone: "ok";
+            dot: true;
+        }
+    }
+}
+
+// .dsec h3: 11px / 700 caps, muted, 0.06em, line-height 1.45.
+export component SecTitle inherits Text {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.66px;
+    color: Theme.text-muted;
+    vertical-alignment: center;
+    height: 11px * 1.45;
+}
+
+// The .dsec-card surface (12 px radius, border, surface, the xs shadow), drawn behind a
+// layout with 13 px padding (12 + the border). No @children and no shadow on the root, so the
+// compiler doesn't inline it at every use.
+export component CardBg {
+    Rectangle {
+        border-radius: Theme.r-lg;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.bg-surface;
+        drop-shadow-offset-y: Theme.shadow-xs.a.y;
+        drop-shadow-blur: Theme.shadow-xs.a.blur;
+        drop-shadow-color: Theme.shadow-xs.a.color;
+    }
+}
+
+// .dsec h3 with its margins: margin-top 18 (13 short) above, 8 below.
+export component SecHead {
+    in property <string> text;
+    in property <length> gap: 18px;
+    height: root.gap + 11px * 1.45 + 8px;
+    SecTitle {
+        y: root.gap;
+        width: root.width;
+        text: root.text;
+    }
+}
+
+// .kv .k: the 82 px muted key of a kv row (12px, on the 12.5px value's line box).
+export component KvKey inherits Text {
+    width: 82px;
+    font-size: 12px;
+    color: Theme.text-muted;
+    vertical-alignment: center;
+    height: 12.5px * 1.45;
+}
+
+// A .kv .v value (12.5px, wraps anywhere), at line-height 1.45.
+export component KvText inherits Text {
+    font-size: 12.5px;
+    color: Theme.text;
+    // overflow-wrap: anywhere (Slint's word-wrap never splits a word: prose sets word-wrap)
+    wrap: char-wrap;
+    line-height-factor: Theme.lh-145;
+}
+
+// One .kv row with a plain value: the key and the value (12.5px, or mono 12px), muted for
+// "none" / "—".
+export component KvLine {
+    in property <string> key;
+    in property <string> value;
+    in property <bool> mono;
+    in property <bool> muted;
+    // word-wrap for prose, else overflow-wrap: anywhere
+    in property <bool> words;
+    HorizontalLayout {
+        spacing: 10px;
+        KvKey {
+            text: root.key;
+        }
+        KvText {
+            horizontal-stretch: 1;
+            text: root.value;
+            font-family: root.mono ? Theme.mono : Theme.font-sans;
+            font-size: root.mono ? 12px : 12.5px;
+            color: root.muted ? Theme.text-muted : Theme.text;
+            wrap: root.words ? TextWrap.word-wrap : TextWrap.char-wrap;
+        }
+    }
+}
+
+// <button className="path-bar" title="{path}\nClick to copy">: the short path in mono, a copy
+// icon, click to copy.
+export component PathBar {
+    in property <string> text;
+    in property <string> tooltip;
+    callback clicked();
+    property <bool> hovered: ta.has-hover;
+    // 11px mono at line-height 1.45, 5 px padding, 1 px border
+    height: 11px * 1.45 + 12px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.tooltip;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        border-radius: Theme.r-sm;
+        border-width: 1px;
+        border-color: root.hovered ? Theme.border : transparent;
+        background: root.hovered ? Theme.bg-sunken : Theme.bg-sunken.with-alpha(Theme.bg-sunken.alpha / 255 * 0.65);
+        animate background, border-color { duration: Theme.dur-fast; }
+    }
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 6px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-family: Theme.mono;
+            font-size: 11px;
+            color: root.hovered ? Theme.text : Theme.text-muted;
+            vertical-alignment: center;
+            overflow: elide;
+            animate color { duration: Theme.dur-fast; }
+        }
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.copy;
+                size: 12px;
+                tint: root.hovered ? Theme.text : Theme.text-muted;
+                opacity: root.hovered ? 0.95 : 0.45;
+                tint-duration: Theme.dur-fast;
+                animate opacity { duration: Theme.dur-fast; }
+            }
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: fs.has-focus && FocusState.keyboard;
+        radius: Theme.r-sm;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    TipTrigger {
+        text: root.tooltip;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+
+// .hint.row: a spinner and a hint ("Reading repo…").
+export component SpinHint inherits HorizontalLayout {
+    in property <string> text;
+    spacing: 8px;
+    alignment: start;
+    VerticalLayout {
+        alignment: center;
+        Spinner {
+            size: 14px;
+            tint: Theme.text-secondary;
+        }
+    }
+    Text {
+        text: root.text;
+        font-size: 12px;
+        color: Theme.text-secondary;
+        vertical-alignment: center;
+        height: 12px * 1.5;
+    }
+}
+
+// <a href="#">: accent text, underlined on hover.
+export component TextLink {
+    in property <string> text;
+    in property <length> font-size: 12px;
+    callback clicked();
+    min-width: label.preferred-width;
+    preferred-width: label.preferred-width;
+    height: label.preferred-height;
+    label := Text {
+        text: root.text;
+        font-size: root.font-size;
+        color: Theme.accent;
+    }
+    // a:hover { text-decoration: underline; text-underline-offset: 2px }
+    if ta.has-hover: Rectangle {
+        x: 0;
+        y: label.height - 1px;
+        width: label.width;
+        height: 1px;
+        background: Theme.accent;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}

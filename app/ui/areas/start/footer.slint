@@ -1,0 +1,27 @@
+// .modal-foot whose height follows its content, as in CSS (the kit's ModalFooter is a fixed
+// 57 px): the update dialog's progress note can wrap to two lines.
+import { Theme } from "../../kit/kit.slint";
+
+// Children in a row, 8 px apart, centred vertically; put a `Rectangle { horizontal-stretch:
+// 1; }` where the CSS has a spacer. 12 / 20 padding, border-top, a hint of the sunken colour.
+export component FlexFooter {
+    vertical-stretch: 0;
+    min-height: max(57px, row.preferred-height);
+    preferred-height: max(57px, row.preferred-height);
+    Rectangle {
+        background: Theme.modal-foot-bg;
+    }
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.border;
+    }
+    row := HorizontalLayout {
+        padding-left: 20px;
+        padding-right: 20px;
+        padding-top: 1px + 12px;
+        padding-bottom: 12px;
+        spacing: 8px;
+        @children
+    }
+}

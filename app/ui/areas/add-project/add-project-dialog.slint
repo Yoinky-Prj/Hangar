@@ -1,0 +1,795 @@
+// AddProjectDialog.tsx: clone one of your GitHub repos, find one by search / URL, create a
+// new folder, or import a folder. Modal 780 px, tall, locked while a job runs. State and
+// logic live in Rust (src/areas/add_project/); this draws AddProjectApi.
+//
+// Vertical gaps are the CSS margins as the browser resolves them (collapsed, and the
+// `.form-panel .field:last-child` / `.row` quirks included): e.g. in a form panel the
+// "Put it in" row sits right on the Categories label, as in the React dialog.
+import { Theme, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, Modal, ModalTabs, ModalBody, ModalFooter, JobBar, TextField, SearchField, Segmented, Callout, Card } from "../../kit/kit.slint";
+import { App } from "../../shell/app.slint";
+import { AccountState } from "../../api/types.slint";
+import { AddProjectApi } from "api.slint";
+import { RefreshButton, Line, HintBlock, Fld, FormPanel, SectionPicker, CategoryPicker, OwnerChip, RepoList, BranchInput, CheckLine, KvLine, MonoBlock } from "widgets.slint";
+
+// sharedFields({ clone, namePlaceholder }): project name, Put it in (+ folder name), branch and
+// history, categories, submodules. `show-name` = namePlaceholder !== undefined.
+component SharedFields {
+    in property <bool> clone;
+    in property <bool> show-name;
+    in property <string> name-placeholder;
+    vertical-stretch: 0;
+    VerticalLayout {
+        if root.show-name: Fld {
+            label: "Project name (optional)";
+            TextField {
+                placeholder: root.name-placeholder;
+                text <=> AddProjectApi.display-name;
+            }
+            HintBlock {
+                text: "Shown in the list, with " + root.name-placeholder + " under it. Leave empty to show just " + root.name-placeholder + ".";
+            }
+        }
+        if root.show-name: Rectangle {
+            height: 8px;
+        }
+        // .row (gap 16, flex-start): Put it in [+ Folder name]
+        HorizontalLayout {
+            spacing: 16px;
+            alignment: stretch;
+            VerticalLayout {
+                alignment: start;
+                horizontal-stretch: 0;
+                Fld {
+                    label: "Put it in";
+                    SectionPicker {
+                        value <=> AddProjectApi.section;
+                    }
+                }
+            }
+            if root.clone: Fld {
+                horizontal-stretch: 1;
+                min-width: 220px;
+                label: "Folder name";
+                TextField {
+                    placeholder: AddProjectApi.auto-folder != "" ? AddProjectApi.auto-folder : "Owner__Repo";
+                    text <=> AddProjectApi.folder;
+                }
+                // With the bold mono folder name in it, the CSS line box is 19 px.
+                HorizontalLayout {
+                    alignment: start;
+                    height: AddProjectApi.auto-folder != "" ? 19px : 18px;
+                    Line {
+                        text: AddProjectApi.auto-folder != "" ? "Leave empty to use " : "Leave empty to use Owner__Repo.";
+                        font-size: 12px;
+                        lh: 1.5;
+                        color: Theme.text-secondary;
+                    }
+                    if AddProjectApi.auto-folder != "": Line {
+                        text: AddProjectApi.auto-folder;
+                        font-family: Theme.mono;
+                        font-size: 12px;
+                        font-weight: 700;
+                        lh: 1.5;
+                        color: Theme.text-secondary;
+                    }
+                    if AddProjectApi.auto-folder != "": Line {
+                        text: ".";
+                        font-size: 12px;
+                        lh: 1.5;
+                        color: Theme.text-secondary;
+                    }
+                }
+            }
+        }
+        // .row: Branch (flex 1 1 260px, max 360) and History (flex 1 1 260px). Drawn above
+        // what follows, so the branch suggestions overlap it.
+        if root.clone: HorizontalLayout {
+            z: 1;
+            spacing: 16px;
+            VerticalLayout {
+                z: 1;
+                horizontal-stretch: 1;
+                preferred-width: 260px;
+                max-width: 360px;
+                alignment: start;
+                Fld {
+                    label: "Branch";
+                    BranchInput {
+                        z: 1;
+                        text <=> AddProjectApi.branch;
+                        matches: AddProjectApi.branch-matches;
+                        current: AddProjectApi.branch-current;
+                        edited(t) => {
+                            AddProjectApi.branch-edited(t);
+                        }
+                        changed overhang => {
+                            AddProjectApi.branch-overhang = self.overhang;
+                        }
+                    }
+                    HintBlock {
+                        text: "Leave empty for the repo's default branch.";
+                    }
+                }
+                // .field margin-bottom (it isn't the row's last child)
+                Rectangle {
+                    height: 8px;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                preferred-width: 260px;
+                alignment: start;
+                Fld {
+                    label: "History";
+                    HorizontalLayout {
+                        alignment: start;
+                        Segmented {
+                            items: [{ id: "full", label: "Full" }, { id: "shallow", label: "Latest commit only" }];
+                            value <=> AddProjectApi.history;
+                        }
+                    }
+                    HintBlock {
+                        text: AddProjectApi.history == "shallow" ? "Just the newest commit of one branch: much smaller for big repos. You can download the full history later." : "Every branch and all of its history.";
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            Fld {
+                label: "Categories";
+                CategoryPicker {
+                    items: AddProjectApi.categories;
+                    toggle(id) => {
+                        AddProjectApi.toggle-category(id);
+                    }
+                    manage => {
+                        AddProjectApi.open-settings("categories");
+                    }
+                }
+            }
+            Rectangle {
+                height: 8px;
+            }
+            if root.clone: CheckLine {
+                checked <=> AddProjectApi.recurse-submodules;
+                Line {
+                    text: "Also clone submodules";
+                    font-size: 12.5px;
+                    color: Theme.text;
+                }
+            }
+        }
+    }
+}
+
+// The hint line under the Search / URL field.
+component UrlHint {
+    vertical-stretch: 0;
+    VerticalLayout {
+        if AddProjectApi.has-parsed: HorizontalLayout {
+            spacing: 5px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.circle-check;
+                    size: 12px;
+                    tint: Theme.ok;
+                }
+            }
+            Line {
+                text: AddProjectApi.parsed.owner + "/" + AddProjectApi.parsed.repo;
+                font-size: 12px;
+                font-weight: 700;
+                lh: 1.5;
+                color: Theme.text-secondary;
+            }
+            if AddProjectApi.parsed.host != "github.com": Line {
+                text: " on " + AddProjectApi.parsed.host;
+                font-size: 12px;
+                lh: 1.5;
+                color: Theme.text-secondary;
+            }
+        }
+        if !AddProjectApi.has-parsed: HintBlock {
+            text: AddProjectApi.query-long
+                ? (AddProjectApi.searching ? "Searching GitHub…"
+                : AddProjectApi.results-loaded ? AddProjectApi.results.length + (AddProjectApi.results.length == 1 ? " result" : " results") + ", most-starred first" : "")
+                : "Type a name to search public repos (and your private ones when signed in). SSH addresses are cloned over HTTPS.";
+        }
+    }
+}
+
+export component AddProjectDialog inherits Modal {
+    title: "Add project";
+    dialog-width: 780px;
+    tall: true;
+    locked: AddProjectApi.busy;
+    close => {
+        AddProjectApi.close();
+    }
+
+    // The account loads (or changes in Settings) while the dialog is open.
+    property <AccountState> account: App.account-state;
+    changed account => {
+        AddProjectApi.account-changed();
+    }
+    // A click on a repo item (not focusable) moves the focus off the search box, as in the
+    // browser (to the body: here the dialog's own focus scope).
+    property <int> item-clicks: AddProjectApi.item-clicks;
+    changed item-clicks => {
+        esc.focus();
+    }
+    property <string> tab: AddProjectApi.tab;
+    property <bool> busy: AddProjectApi.busy;
+    // Below the branch field the clone form has 147.5 px to the end of the body's content: the
+    // field's hint and margin (31), Categories (48.4), 8, the submodules check (30.1), the
+    // panel's padding and border (12) and the body's padding (18). The open branch list may
+    // reach further.
+    property <length> combo-extra: max(0px, AddProjectApi.branch-overhang - 147.5px);
+    // The locked body is `inert` in React, which blurs whatever had the focus in it.
+    changed busy => {
+        if self.busy {
+            esc.focus();
+        }
+    }
+    property <bool> signed-in: App.account-state == AccountState.signed-in;
+
+    ModalTabs {
+        tabs: [
+            { id: "github", label: "From GitHub", icon: Icons.git-branch },
+            { id: "url", label: "Search / URL", icon: Icons.search },
+            { id: "new", label: "New", icon: Icons.folder-plus },
+            { id: "import", label: "Import folder", icon: Icons.folder-input },
+        ];
+        value: root.tab;
+        disabled: root.busy;
+        locked: root.busy;
+        changed-to(t) => {
+            AddProjectApi.set-tab(t);
+        }
+    }
+
+    // Escape closes the dialog from anywhere in it, as Modal's window keydown listener does
+    // in React (the search boxes would otherwise take it to clear themselves).
+    esc := FocusScope {
+        vertical-stretch: 1;
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                if !root.busy {
+                    AddProjectApi.close();
+                }
+                return accept;
+            }
+            reject
+        }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                if !root.busy {
+                    AddProjectApi.close();
+                }
+                return accept;
+            }
+            reject
+        }
+        ModalBody {
+            width: parent.width;
+            height: parent.height;
+            locked: root.busy;
+
+            // ---------------- From GitHub ----------------
+            if root.tab == "github" && App.account-state == AccountState.loading: HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Spinner {
+                        size: 14px;
+                        tint: Theme.text-secondary;
+                    }
+                }
+                Line {
+                    text: "Checking GitHub sign-in…";
+                    font-size: 12px;
+                    lh: 1.5;
+                    color: Theme.text-secondary;
+                }
+            }
+            if root.tab == "github" && (App.account-state == AccountState.signed-out || App.account-state == AccountState.failed): Callout {
+                icon: Icons.info;
+                VerticalLayout {
+                    // the kit pads for one line's half-leading; these lines have CSS line boxes
+                    padding-top: -12.5px * Theme.half-leading-150;
+                    padding-bottom: -12.5px * Theme.half-leading-150;
+                    HorizontalLayout {
+                        alignment: start;
+                        Line {
+                            text: "Sign in to GitHub to pick from your own and your organizations' repos. Public repos can also be cloned from the ";
+                            font-size: 12.5px;
+                            lh: 1.5;
+                            color: Theme.text;
+                        }
+                        Line {
+                            text: "Search /";
+                            font-size: 12.5px;
+                            font-weight: 700;
+                            lh: 1.5;
+                            color: Theme.text;
+                        }
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Line {
+                            text: "URL";
+                            font-size: 12.5px;
+                            font-weight: 700;
+                            lh: 1.5;
+                            color: Theme.text;
+                        }
+                        Line {
+                            text: " tab without signing in.";
+                            font-size: 12.5px;
+                            lh: 1.5;
+                            color: Theme.text;
+                        }
+                    }
+                    Rectangle {
+                        height: 8px;
+                    }
+                    HorizontalLayout {
+                        alignment: start;
+                        Button {
+                            text: "Sign in to GitHub";
+                            kind: ButtonKind.primary;
+                            size: ButtonSize.small;
+                            clicked => {
+                                AddProjectApi.open-settings("github");
+                            }
+                        }
+                    }
+                }
+            }
+            if root.tab == "github" && root.signed-in: VerticalLayout {
+                HorizontalLayout {
+                    spacing: 8px;
+                    filter := SearchField {
+                        horizontal-stretch: 1;
+                        in-modal: true;
+                        placeholder: "Filter repos";
+                        text <=> AddProjectApi.filter;
+                        edited(t) => {
+                            AddProjectApi.filter-edited(t);
+                        }
+                    }
+                    RefreshButton {
+                        tooltip: "Reload your repos from GitHub";
+                        spinning: AddProjectApi.repos-loading;
+                        enabled: !AddProjectApi.repos-loading;
+                        clicked => {
+                            AddProjectApi.refresh-repos();
+                        }
+                    }
+                }
+                // autoFocus
+                Timer {
+                    interval: 1ms;
+                    running: true;
+                    triggered => {
+                        self.running = false;
+                        filter.focus();
+                    }
+                }
+                // .owners { margin: 10px 0; gap: 5px; flex-wrap: wrap }
+                Rectangle {
+                    height: 10px;
+                }
+                FlexboxLayout {
+                    spacing: 5px;
+                    OwnerChip {
+                        text: "All";
+                        on: AddProjectApi.owner == "all";
+                        clicked => {
+                            AddProjectApi.set-owner("all");
+                        }
+                    }
+                    for o in AddProjectApi.owners: OwnerChip {
+                        text: o;
+                        on: AddProjectApi.owner == o;
+                        clicked => {
+                            AddProjectApi.set-owner(o);
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 10px;
+                }
+                RepoList {
+                    rows: AddProjectApi.repos;
+                    busy: root.busy;
+                    empty: AddProjectApi.repos-error != "" ? AddProjectApi.repos-error
+                        : !AddProjectApi.repos-loaded ? "Loading your repos…"
+                        : AddProjectApi.repos.length == 0 ? "No repos match." : "";
+                    loading: AddProjectApi.repos-error == "" && !AddProjectApi.repos-loaded;
+                    picked(name) => {
+                        AddProjectApi.pick(name);
+                    }
+                }
+                if AddProjectApi.picked != "": Rectangle {
+                    height: 10px;
+                }
+                if AddProjectApi.picked != "": FormPanel {
+                    SharedFields {
+                        clone: true;
+                        show-name: true;
+                        name-placeholder: AddProjectApi.picked;
+                    }
+                }
+                Rectangle {
+                    height: root.combo-extra;
+                }
+            }
+
+            // ---------------- Search / URL ----------------
+            if root.tab == "url": url-col := VerticalLayout {
+                HorizontalLayout {
+                    spacing: 8px;
+                    query := SearchField {
+                        horizontal-stretch: 1;
+                        in-modal: true;
+                        placeholder: "Search GitHub, or paste owner/repo or a URL";
+                        text <=> AddProjectApi.query;
+                        edited(t) => {
+                            AddProjectApi.query-edited(t);
+                        }
+                    }
+                    RefreshButton {
+                        tooltip: "Search again";
+                        spinning: AddProjectApi.searching;
+                        enabled: !AddProjectApi.has-parsed && AddProjectApi.query-long && !AddProjectApi.searching;
+                        clicked => {
+                            AddProjectApi.search-again();
+                        }
+                    }
+                }
+                Timer {
+                    interval: 1ms;
+                    running: true;
+                    triggered => {
+                        self.running = false;
+                        query.focus();
+                    }
+                }
+                // <div className="hint" style={{ margin: "7px 0 10px" }}>; empty, its margins
+                // collapse into one 10 px gap.
+                property <bool> hint-empty: !AddProjectApi.has-parsed && AddProjectApi.query-long && !AddProjectApi.searching && !AddProjectApi.results-loaded;
+                Rectangle {
+                    height: url-col.hint-empty ? 10px : 7px;
+                }
+                if !url-col.hint-empty: UrlHint { }
+                if !url-col.hint-empty: Rectangle {
+                    height: 10px;
+                }
+                if !AddProjectApi.has-parsed && AddProjectApi.query-long: RepoList {
+                    rows: AddProjectApi.results;
+                    busy: root.busy;
+                    empty: AddProjectApi.search-error != "" ? AddProjectApi.search-error
+                        : !AddProjectApi.results-loaded ? "Searching…"
+                        : AddProjectApi.results.length == 0 ? "No repos found." : "";
+                    loading: AddProjectApi.search-error == "" && !AddProjectApi.results-loaded;
+                    picked(name) => {
+                        AddProjectApi.found(name);
+                    }
+                }
+                // alreadyNote: .callout.warn, margin-bottom 12 (wins over the panel's 10)
+                if AddProjectApi.already != "": Callout {
+                    tone: "warn";
+                    icon: Icons.info;
+                    HorizontalLayout {
+                        padding-top: -12.5px * Theme.half-leading-150;
+                        padding-bottom: -12.5px * Theme.half-leading-150;
+                        alignment: start;
+                        Line {
+                            text: "Already in this workspace as ";
+                            font-size: 12.5px;
+                            lh: 1.5;
+                            color: Theme.text;
+                        }
+                        Line {
+                            text: AddProjectApi.already;
+                            font-size: 12.5px;
+                            font-weight: 700;
+                            lh: 1.5;
+                            color: Theme.text;
+                            overflow: elide;
+                            horizontal-stretch: 1;
+                        }
+                        Line {
+                            text: ".";
+                            font-size: 12.5px;
+                            lh: 1.5;
+                            color: Theme.text;
+                        }
+                    }
+                }
+                if AddProjectApi.has-target && (AddProjectApi.already != "" || (!AddProjectApi.has-parsed && AddProjectApi.query-long)): Rectangle {
+                    height: AddProjectApi.already != "" ? 12px : 10px;
+                }
+                if AddProjectApi.has-target: FormPanel {
+                    SharedFields {
+                        clone: true;
+                        show-name: true;
+                        name-placeholder: AddProjectApi.target-label;
+                    }
+                }
+                Rectangle {
+                    height: root.combo-extra;
+                }
+            }
+
+            // ---------------- New ----------------
+            if root.tab == "new": FormPanel {
+                Fld {
+                    label: "Project name";
+                    new-name := TextField {
+                        placeholder: "my-new-project";
+                        text <=> AddProjectApi.new-name;
+                        edited(t) => {
+                            AddProjectApi.new-name-edited(t);
+                        }
+                    }
+                    if AddProjectApi.show-new-folder: HorizontalLayout {
+                        alignment: start;
+                        Line {
+                            text: "Folder will be named ";
+                            font-size: 12px;
+                            lh: 1.5;
+                            color: Theme.text-secondary;
+                        }
+                        Line {
+                            text: AddProjectApi.auto-folder;
+                            font-family: Theme.mono;
+                            font-size: 12px;
+                            font-weight: 700;
+                            lh: 1.5;
+                            color: Theme.text-secondary;
+                        }
+                    }
+                }
+                Timer {
+                    interval: 1ms;
+                    running: true;
+                    triggered => {
+                        self.running = false;
+                        new-name.focus();
+                    }
+                }
+                Rectangle {
+                    height: 8px;
+                }
+                SharedFields {
+                    clone: false;
+                    show-name: false;
+                }
+                CheckLine {
+                    checked <=> AddProjectApi.init-git;
+                    Line {
+                        text: "Start a git repository (branch";
+                        font-size: 12.5px;
+                        color: Theme.text;
+                    }
+                    Line {
+                        text: "main";
+                        font-family: Theme.mono;
+                        font-size: 12px;
+                        color: Theme.text;
+                    }
+                    Line {
+                        text: ")";
+                        font-size: 12.5px;
+                        color: Theme.text;
+                    }
+                }
+            }
+
+            // ---------------- Import folder ----------------
+            if root.tab == "import": VerticalLayout {
+                Callout {
+                    icon: Icons.info;
+                    VerticalLayout {
+                        padding-top: -12.5px * Theme.half-leading-150;
+                        padding-bottom: -12.5px * Theme.half-leading-150;
+                        HorizontalLayout {
+                            alignment: start;
+                            Line {
+                                text: "Copies a folder from anywhere on this PC into the workspace, including its ";
+                                font-size: 12.5px;
+                                lh: 1.5;
+                                color: Theme.text;
+                            }
+                            Line {
+                                text: ".git";
+                                font-family: Theme.mono;
+                                font-size: 12px;
+                                lh: 1.5625;
+                                color: Theme.text;
+                            }
+                            Line {
+                                text: " history and uncommitted files. The original";
+                                font-size: 12.5px;
+                                lh: 1.5;
+                                color: Theme.text;
+                            }
+                        }
+                        HorizontalLayout {
+                            alignment: start;
+                            Line {
+                                text: "folder is left exactly as it is.";
+                                font-size: 12.5px;
+                                lh: 1.5;
+                                color: Theme.text;
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 14px;
+                }
+                // .row: the button and the folder's path (which wraps where the browser would)
+                HorizontalLayout {
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 0;
+                        Button {
+                            text: AddProjectApi.has-import ? "Choose another folder…" : "Choose folder…";
+                            icon: Icons.folder-input;
+                            icon-size: 15px;
+                            enabled: !root.busy;
+                            clicked => {
+                                AddProjectApi.choose-import();
+                            }
+                        }
+                    }
+                    if AddProjectApi.has-import: VerticalLayout {
+                        alignment: center;
+                        horizontal-stretch: 1;
+                        MonoBlock {
+                            text: AddProjectApi.import.path;
+                            color: Theme.text-secondary;
+                        }
+                    }
+                }
+                if AddProjectApi.has-import: Rectangle {
+                    height: 14px;
+                }
+                if AddProjectApi.has-import: Card {
+                    spacing: 7px;
+                    KvLine {
+                        key: "Git";
+                        value: AddProjectApi.import.is-git ? "yes" : "not a git repo";
+                    }
+                    KvLine {
+                        key: "Remote";
+                        value: AddProjectApi.import.has-remote ? AddProjectApi.import.remote.owner + "/" + AddProjectApi.import.remote.repo : "none";
+                        faint: !AddProjectApi.import.has-remote;
+                    }
+                }
+                if AddProjectApi.has-import: Rectangle {
+                    height: 12px;
+                }
+                if AddProjectApi.has-import: FormPanel {
+                    SharedFields {
+                        clone: false;
+                        show-name: true;
+                        name-placeholder: AddProjectApi.import-label;
+                    }
+                    Fld {
+                        label: "Folder name in workspace";
+                        TextField {
+                            text <=> AddProjectApi.import-name;
+                            edited(t) => {
+                                AddProjectApi.import-name-edited(t);
+                            }
+                        }
+                    }
+                    Rectangle {
+                        height: 8px;
+                    }
+                    CheckLine {
+                        checked <=> AddProjectApi.skip-regenerable;
+                        Line {
+                            text: "Skip rebuildable folders (node_modules, Python virtualenvs, caches, Rust target)";
+                            font-size: 12.5px;
+                            color: Theme.text;
+                        }
+                    }
+                    Rectangle {
+                        height: 2px;
+                    }
+                    // the mono run makes this line box 19 px
+                    HorizontalLayout {
+                        alignment: start;
+                        height: 19px;
+                        Line {
+                            text: "These would break after the move anyway. Reinstall them in the new location (for example ";
+                            font-size: 12px;
+                            lh: 1.5;
+                            color: Theme.text-secondary;
+                        }
+                        Line {
+                            text: "bun install";
+                            font-family: Theme.mono;
+                            font-size: 12px;
+                            lh: 1.5;
+                            color: Theme.text-secondary;
+                        }
+                        Line {
+                            text: ").";
+                            font-size: 12px;
+                            lh: 1.5;
+                            color: Theme.text-secondary;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    ModalFooter {
+        if root.busy: JobBar {
+            horizontal-stretch: 1;
+            value: AddProjectApi.progress-value;
+            label: AddProjectApi.progress-label;
+        }
+        if root.busy && root.tab != "new": VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Cancel";
+                clicked => {
+                    AddProjectApi.cancel-job();
+                }
+            }
+        }
+        if !root.busy: Line {
+            horizontal-stretch: 0;
+            font-size: 12px;
+            lh: 1.5;
+            color: Theme.text-secondary;
+            overflow: elide;
+            text: root.tab == "github" || root.tab == "url" ? "Uses Hangar's built-in git. Private repos use your GitHub sign-in."
+                : root.tab == "import" ? "Nothing is deleted or moved from the original folder." : "";
+        }
+        if !root.busy: Rectangle {
+            horizontal-stretch: 1;
+        }
+        if !root.busy: VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Close";
+                clicked => {
+                    AddProjectApi.close();
+                }
+            }
+        }
+        if !root.busy: VerticalLayout {
+            alignment: center;
+            Button {
+                text: root.tab == "new" ? "Create" : root.tab == "import" ? "Import" : "Clone";
+                kind: ButtonKind.primary;
+                enabled: root.tab == "github" ? AddProjectApi.picked != "" && AddProjectApi.already == ""
+                    : root.tab == "url" ? AddProjectApi.has-target && AddProjectApi.already == ""
+                    : root.tab == "new" ? AddProjectApi.new-name-ok
+                    : AddProjectApi.has-import && AddProjectApi.import-name-ok;
+                clicked => {
+                    if root.tab == "new" {
+                        AddProjectApi.create();
+                    } else if root.tab == "import" {
+                        AddProjectApi.start-import();
+                    } else {
+                        AddProjectApi.clone();
+                    }
+                }
+            }
+        }
+    }
+}

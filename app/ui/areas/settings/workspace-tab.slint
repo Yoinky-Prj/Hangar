@@ -1,0 +1,182 @@
+// WorkspaceTab (SettingsDialog.tsx): the open workspace's details, where metadata lives, and
+// "Remove from Hangar" (forget it; nothing on disk changes) with its confirmation.
+import { Theme, Mix, Icons, Spinner, Button, ButtonKind, Card, Overlay } from "../../kit/kit.slint";
+import { App } from "../../shell/app.slint";
+import { SettingsApi } from "api.slint";
+import { LineText, ParaText, RichHint, PaneHead, SelectableText } from "parts.slint";
+
+// One row of the .kv grid: an 82 px muted key (12px) and the value (12.5px, or the mono 12px),
+// in 1.45 line boxes, first baselines lined up (align-items: baseline): the item whose
+// baseline sits higher in its box moves down, and the row grows by as much.
+component Kv {
+    in property <string> key;
+    in property <string> value;
+    in property <bool> mono;
+    // ((a - d) of Segoe minus that of Cascadia) / 2 at 12px: > 0 puts the key's baseline
+    // lower in its 17.4 px box than the mono value's
+    property <length> shift: ((sans.font-metrics.ascent + sans.font-metrics.descent) - (mono.font-metrics.ascent + mono.font-metrics.descent)) / 2;
+    sans := Text {
+        visible: false;
+        text: "a";
+        font-size: 12px;
+    }
+    mono := Text {
+        visible: false;
+        text: "a";
+        font-size: 12px;
+        font-family: Theme.mono;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: root.mono ? max(0px, -root.shift) : 0px;
+            LineText {
+                width: 82px;
+                text: root.key;
+                font-size: 12px;
+                color: Theme.text-muted;
+                // next to the 12.5px value: centred in its line box, which puts its baseline
+                // where baseline alignment does (within 0.2 px)
+                height: root.mono ? 12px * 1.45 : 12.5px * 1.45;
+            }
+        }
+        if !root.mono: ParaText {
+            horizontal-stretch: 1;
+            text: root.value;
+            font-size: 12.5px;
+        }
+        if root.mono: VerticalLayout {
+            horizontal-stretch: 1;
+            padding-top: max(0px, root.shift);
+            SelectableText {
+                text: root.value;
+                font-family: Theme.mono;
+                font-size: 12px;
+                color: Theme.text;
+            }
+        }
+    }
+}
+
+export component WorkspaceTab {
+    property <length> gap: Overlay.window-height <= 600px ? 12px : 16px;
+    // useState: confirming, busy
+    property <bool> confirming;
+    property <bool> busy;
+    VerticalLayout {
+        PaneHead {
+            title: "Workspace";
+            text: "Details and metadata storage for the currently open workspace.";
+        }
+        Rectangle {
+            height: root.gap;
+        }
+        Card {
+            spacing: 7px;
+            Kv {
+                key: "Name";
+                value: App.ws.config.name;
+            }
+            Kv {
+                key: "Folder";
+                value: App.ws.root;
+                mono: true;
+            }
+            Kv {
+                key: "Created";
+                value: SettingsApi.fmt-date(App.ws.config.created-at);
+            }
+            Kv {
+                key: "Projects";
+                value: App.projects.length + " folder" + (App.projects.length == 1 ? "" : "s");
+            }
+        }
+        Rectangle {
+            height: 12px;
+        }
+        RichHint {
+            text: "Each project's metadata lives in its own `.hangar` folder, which is kept out of git through `.git/info/exclude`. The workspace's `.hangar\\index.json` keeps a backup, so a deleted and re-cloned repo gets its categories back.";
+        }
+        // the hint's 12 px margin and .ws-remove's 16 px collapse into 16
+        Rectangle {
+            height: 16px;
+        }
+        // .ws-remove
+        Rectangle {
+            border-radius: Theme.r-lg;
+            border-width: 1px;
+            border-color: Theme.danger-border;
+            background: Mix.srgb(Theme.danger-soft, Theme.bg-surface, 0.5);
+            HorizontalLayout {
+                // padding 14px 16px inside the 1 px border
+                padding-left: 17px;
+                padding-right: 17px;
+                padding-top: 15px;
+                padding-bottom: 15px;
+                spacing: 16px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: start;
+                    LineText {
+                        text: "Remove from Hangar";
+                        font-size: 13px;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                    Rectangle {
+                        height: 4px;
+                    }
+                    RichHint {
+                        text: "Hangar forgets this workspace and goes back to the start screen. Nothing on disk changes: the folder, its projects and its `.hangar` data stay, so adding it again brings back its categories and names.";
+                    }
+                }
+                if root.confirming: HorizontalLayout {
+                    horizontal-stretch: 0;
+                    spacing: 8px;
+                    alignment: start;
+                    VerticalLayout {
+                        alignment: start;
+                        Button {
+                            text: "Cancel";
+                            enabled: !root.busy;
+                            clicked => {
+                                root.confirming = false;
+                                SettingsApi.refocus-dialog += 1;
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        Button {
+                            kind: ButtonKind.danger;
+                            icon: Icons.log-out;
+                            busy: root.busy;
+                            enabled: !root.busy;
+                            text: "Remove \"" + App.ws.config.name + "\"";
+                            clicked => {
+                                root.busy = true;
+                                SettingsApi.remove-workspace();
+                                root.busy = false;
+                                root.confirming = false;
+                                SettingsApi.refocus-dialog += 1;
+                            }
+                        }
+                    }
+                }
+                if !root.confirming: VerticalLayout {
+                    horizontal-stretch: 0;
+                    alignment: start;
+                    Button {
+                        icon: Icons.log-out;
+                        text: "Remove…";
+                        clicked => {
+                            root.confirming = true;
+                            SettingsApi.refocus-dialog += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

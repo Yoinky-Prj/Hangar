@@ -1,0 +1,832 @@
+// StartScreens.tsx: Splash, StartError, EnvBlocker, WorkspacePicker (the landing page).
+// Styles: start.css (+ .tool-row from workspace.css).
+import { Theme, Ease, Mix, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, LinkBack, PanelCard, Callout, Pill, Shadow, FocusState, FocusOutline, TipTrigger, ScrollArea, Rect } from "../../kit/kit.slint";
+import { WorkspaceSummary } from "../../api/types.slint";
+import { App } from "../../shell/app.slint";
+import { Frame } from "../../shell/chrome.slint";
+import { PickerApi, StartUtil, AboutApi } from "api.slint";
+import { LineText, WrapText, PanelLabel, IconTile, CountChip, RemoveButton } from "parts.slint";
+import { SetupPreview } from "setup-preview.slint";
+import { AboutPreview } from "about.slint";
+
+// The app icon (Brand.tsx AppIcon) with a CSS `filter: drop-shadow(0 <y> <blur> <color>)`.
+// The icon's opaque part is a rounded square inset 1/16 with a 26 % radius; the shadow is cast
+// by a square of that shape under it.
+component AppIcon {
+    in property <length> size: 64px;
+    in property <length> shadow-y;
+    in property <length> shadow-blur;
+    in property <color> shadow-color: transparent;
+    width: root.size;
+    height: root.size;
+    Rectangle {
+        x: root.size / 16;
+        y: root.size / 16;
+        width: root.size * 14 / 16;
+        height: root.size * 14 / 16;
+        border-radius: root.size * 0.227;
+        background: #2a6ff0;
+        drop-shadow-offset-y: root.shadow-y;
+        drop-shadow-blur: root.shadow-blur;
+        drop-shadow-color: root.shadow-color;
+    }
+    // Pre-scaled (high-quality bicubic) to the sizes used: the software renderer samples a
+    // larger image without filtering, which leaves the edges jagged next to Chrome's.
+    Image {
+        source: root.size == 54px ? @image-url("images/app-icon-54.png") : root.size == 40px ? @image-url("images/app-icon-40.png") : @image-url("images/app-icon-64.png");
+        width: root.size;
+        height: root.size;
+    }
+}
+
+// <Splash />: app icon and "Opening Hangar…" (fade-in 200 ms).
+export component Splash {
+    property <bool> mounted;
+    property <float> shown: root.mounted ? 1 : 0;
+    animate shown { duration: Theme.reduce-motion ? 0ms : 200ms; easing: Ease.out; }
+    Timer {
+        interval: 1ms;
+        running: !root.mounted;
+        triggered => {
+            root.mounted = true;
+        }
+    }
+    Frame {
+        width: root.width;
+        height: root.height;
+        brand: false;
+        VerticalLayout {
+            spacing: 14px;
+            opacity: root.shown;
+            HorizontalLayout {
+                alignment: center;
+                // .splash-icon: drop-shadow(0 10px 36px accent 20%)
+                AppIcon {
+                    size: 54px;
+                    shadow-y: 10px;
+                    shadow-blur: 36px;
+                    shadow-color: Theme.accent.with-alpha(0.2);
+                }
+            }
+            HorizontalLayout {
+                alignment: center;
+                spacing: 8px;
+                VerticalLayout {
+                    alignment: center;
+                    Spinner {
+                        size: 15px;
+                    }
+                }
+                LineText {
+                    text: "Opening Hangar…";
+                    font-size: 12.5px;
+                    color: Theme.text-muted;
+                }
+            }
+        }
+    }
+}
+
+// .panel-card h2: Segoe UI Variable Display 18px / 650 (WebView2 draws the Bold instance for
+// 650, as it draws Semibold for 500), -0.02em, line-height 1.45.
+component CardTitle inherits LineText {
+    font-family: Theme.font-display;
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.36px;
+    color: Theme.text;
+}
+
+// <StartError message />
+export component StartError {
+    in property <string> message: App.boot-error;
+    Frame {
+        width: root.width;
+        height: root.height;
+        PanelCard {
+            width: min(480px, root.width - 72px);
+            // .row (gap 10, margin-bottom 12): CircleX 20 + h2 (margin 0)
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                VerticalLayout {
+                    alignment: center;
+                    Icon {
+                        source: Icons.circle-x;
+                        size: 20px;
+                        tint: Theme.danger;
+                    }
+                }
+                CardTitle {
+                    text: "Hangar couldn't start";
+                }
+            }
+            Rectangle {
+                height: 12px;
+            }
+            Callout {
+                tone: "danger";
+                text: root.message;
+            }
+        }
+    }
+}
+
+// One .tool-row.blocker-tool: a required tool that's missing.
+component BlockerTool {
+    in property <string> name;
+    in property <string> note;
+    Rectangle {
+        border-radius: Theme.r-lg;
+        border-width: 1px;
+        border-color: Theme.danger-border;
+        background: Mix.srgb(Theme.danger-soft, Theme.bg-surface, 0.36);
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        padding-top: 13px;
+        padding-bottom: 13px;
+        spacing: 12px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 1px;
+            Icon {
+                source: Icons.circle-x;
+                size: 18px;
+                tint: Theme.danger;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            LineText {
+                text: root.name;
+                font-size: 13px;
+                font-weight: 700;
+                color: Theme.text;
+            }
+            WrapText {
+                text: root.note;
+                font-size: 12px;
+                lh: 1.5;
+                color: Theme.text-secondary;
+            }
+        }
+    }
+}
+
+// <EnvBlocker env onRetry />: only shown when a required tool is missing.
+export component EnvBlocker {
+    Frame {
+        width: root.width;
+        height: root.height;
+        PanelCard {
+            width: min(520px, root.width - 72px);
+            CardTitle {
+                text: "Hangar can't start yet";
+            }
+            Rectangle {
+                height: 6px;
+            }
+            // .panel-card > p.muted: 13px, line-height 1.5, margin-bottom 18
+            WrapText {
+                text: "Install what's missing below, then check again.";
+                font-size: 13px;
+                lh: 1.5;
+                color: Theme.text-secondary;
+            }
+            Rectangle {
+                height: 18px;
+            }
+            for t in App.env.tools: VerticalLayout {
+                visible: t.required && !t.found;
+                height: self.visible ? self.preferred-height : 0;
+                padding-bottom: 8px;
+                BlockerTool {
+                    name: t.name;
+                    note: t.note;
+                }
+            }
+            // margin-top 18 (after the last row's 8 px margin)
+            Rectangle {
+                height: 18px;
+            }
+            Button {
+                text: "Check again";
+                kind: ButtonKind.primary;
+                size: ButtonSize.large;
+                clicked => {
+                    App.retry-boot();
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- the landing page
+
+// One .bay: what a section of the workspace is for.
+component Bay {
+    in property <image> icon;
+    in property <color> fg;
+    in property <color> bg;
+    in property <string> name;
+    in property <string> text;
+    Rectangle {
+        border-radius: Theme.r-lg;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+        background: Theme.bg-surface.with-alpha(0.48);
+    }
+    HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 13px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 13px;
+        VerticalLayout {
+            alignment: center;
+            IconTile {
+                border-radius: 9px;
+                icon: root.icon;
+                fg: root.fg;
+                bg: root.bg;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            LineText {
+                text: root.name;
+                font-size: 13px;
+                font-weight: 600;
+                color: Theme.text;
+            }
+            Rectangle {
+                height: 1px;
+            }
+            WrapText {
+                text: root.text;
+                font-size: 12px;
+                color: Theme.text-secondary;
+            }
+        }
+    }
+}
+
+// .landing-hero: brand, tagline, the three bays and the foot line.
+component Hero {
+    in property <bool> short;
+    // h1: clamp(32px, 3.6vw, 42px)
+    in property <length> title-size: 42px;
+    property <length> text-w: min(450px, root.width);
+    VerticalLayout {
+        padding-top: 12px;
+        padding-bottom: 12px;
+        // .hero-brand (gap 16, margin-bottom 14)
+        HorizontalLayout {
+            spacing: 16px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                AppIcon {
+                    size: 64px;
+                    shadow-y: 10px;
+                    shadow-blur: 24px;
+                    shadow-color: Theme.accent.with-alpha(0.34);
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                // h1, line-height 1.04: the glyphs overflow the line box (Slint clips a Text to
+                // its box, so the Text keeps its natural height, centred on the line box)
+                Rectangle {
+                    height: root.title-size * 1.04;
+                    min-width: h1.preferred-width;
+                    preferred-width: h1.preferred-width;
+                    h1 := Text {
+                        x: 0;
+                        y: (parent.height - self.height) / 2;
+                        height: self.preferred-height;
+                        text: "Hangar";
+                        font-family: Theme.font-display;
+                        font-size: root.title-size;
+                        font-weight: 700;
+                        letter-spacing: -0.03 * root.title-size;
+                        color: Theme.text;
+                    }
+                }
+                Rectangle {
+                    height: 4px;
+                }
+                LineText {
+                    text: "Local code workspace dashboard";
+                    font-size: 12.5px;
+                    font-weight: Theme.medium;
+                    color: Theme.text-muted;
+                }
+            }
+        }
+        Rectangle {
+            height: 14px;
+        }
+        // .tagline (max-width 450, margin-bottom 22)
+        HorizontalLayout {
+            alignment: start;
+            WrapText {
+                width: root.text-w;
+                text: "All your projects in one folder: your own work, the code you learn from, and everything you've parked.";
+                font-size: 14.5px;
+                lh: 1.55;
+                color: Theme.text-secondary;
+            }
+        }
+        Rectangle {
+            height: root.short ? 16px : 22px;
+        }
+        // .bays (gap 9, max-width 450)
+        HorizontalLayout {
+            alignment: start;
+            VerticalLayout {
+                width: root.text-w;
+                spacing: 9px;
+                Bay {
+                    icon: Icons.briefcase;
+                    fg: Theme.sec-projects;
+                    bg: Theme.sec-projects-soft;
+                    name: "Projects";
+                    text: "Your repos and your organizations' repos";
+                }
+                Bay {
+                    icon: Icons.book-open;
+                    fg: Theme.sec-reference;
+                    bg: Theme.sec-reference-soft;
+                    name: "Reference";
+                    text: "Other people's code you keep around to read";
+                }
+                Bay {
+                    icon: Icons.archive;
+                    fg: Theme.sec-archive;
+                    bg: Theme.sec-archive-soft;
+                    name: "Archive";
+                    text: "Finished or paused work, out of the way but one click back";
+                }
+            }
+        }
+        Rectangle {
+            height: root.short ? 14px : 20px;
+        }
+        // .hero-foot
+        HorizontalLayout {
+            alignment: start;
+            spacing: 7px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: Theme.ok;
+                }
+            }
+            LineText {
+                text: "Git and GitHub built in. Nothing else to install.";
+                font-size: 12px;
+                color: Theme.text-muted;
+            }
+        }
+    }
+}
+
+// One .recent-row: a known workspace. Opens it (or offers to set it up); × forgets it.
+component RecentRow {
+    in property <WorkspaceSummary> w;
+    in property <bool> busy;
+    callback activate();
+    callback remove();
+    property <bool> missing: !root.w.exists;
+    property <bool> has-pill: root.missing || !root.w.is-workspace;
+    property <bool> hovered: ta.has-hover;
+    property <bool> chip-hovered;
+    // padding 9 + border 1, the larger of the icon (34) and the two lines (name row: the
+    // pill's 21 px or a 13px line; 2 px; an 11px mono line)
+    height: 20px + max(34px, (root.has-pill ? 21px : 13px * 1.45) + 2px + 11px * 1.45);
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.w.name;
+    accessible-action-default => {
+        root.activate();
+    }
+    forward-focus: fs;
+    // box-shadow: var(--shadow-xs) on hover (transition 110 ms). The caster has the panel's
+    // colour: the hover fill is translucent.
+    Shadow {
+        width: root.width;
+        height: root.height;
+        elevation: Theme.shadow-xs;
+        radius: Theme.r-lg;
+        fill: Theme.bg-elevated;
+        opacity: root.hovered ? 1 : 0;
+        animate opacity { duration: Theme.dur-fast; }
+    }
+    Rectangle {
+        border-radius: Theme.r-lg;
+        border-width: 1px;
+        border-color: root.hovered ? Theme.border-strong : Theme.border;
+        background: root.hovered ? Theme.bg-hover : Theme.bg-surface;
+        animate background, border-color { duration: Theme.dur-fast; }
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) && !root.busy {
+                root.activate();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            if !root.busy {
+                root.activate();
+            }
+        }
+        HorizontalLayout {
+            padding-left: 11px;
+            padding-right: 11px;
+            padding-top: 10px;
+            padding-bottom: 10px;
+            spacing: 11px;
+            VerticalLayout {
+                alignment: center;
+                IconTile {
+                    border-radius: 9px;
+                    icon: Icons.warehouse;
+                    icon-size: 16px;
+                    opacity: root.missing ? 0.5 : 1;
+                }
+            }
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                HorizontalLayout {
+                    height: root.has-pill ? 21px : 13px * 1.45;
+                    spacing: 6px;
+                    alignment: start;
+                    LineText {
+                        text: root.w.name;
+                        font-size: 13px;
+                        font-weight: 600;
+                        color: root.missing ? Theme.text-secondary : Theme.text;
+                        overflow: elide;
+                    }
+                    if root.missing: Pill {
+                        text: "not found";
+                        tone: "danger";
+                    }
+                    if !root.missing && !root.w.is-workspace: Pill {
+                        text: "not set up";
+                    }
+                }
+                Rectangle {
+                    height: 2px;
+                }
+                LineText {
+                    text: StartUtil.short-path(root.w.path, 56);
+                    font-family: Theme.mono;
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                    overflow: elide;
+                }
+            }
+            if root.w.is-workspace: VerticalLayout {
+                alignment: center;
+                CountChip {
+                    count: root.w.projects;
+                    changed hovered => {
+                        root.chip-hovered = self.hovered;
+                    }
+                    clicked => {
+                        if !root.busy {
+                            root.activate();
+                        }
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                remove := RemoveButton {
+                    shown: root.hovered;
+                    rest: root.missing ? 0.72 : 0;
+                    tooltip: "Remove from list";
+                    clicked => {
+                        root.remove();
+                    }
+                }
+            }
+            // .recent-chev: slides 2 px right and darkens on hover; hidden when missing
+            if !root.missing: VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    Icon {
+                        x: root.hovered ? 2px : 0;
+                        animate x { duration: Theme.dur-fast; easing: Ease.out; }
+                        source: Icons.chevron-right;
+                        size: 16px;
+                        tint: root.hovered ? Theme.text : Theme.text-muted;
+                        tint-duration: Theme.dur-fast;
+                    }
+                }
+            }
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: fs.has-focus && FocusState.keyboard;
+        radius: Theme.r-lg;
+    }
+    TipTrigger {
+        text: root.w.path;
+        hovered: ta.has-hover && !remove.hovered && !root.chip-hovered;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// .recent-empty: a dashed box (1 px, strong border) with a centred note.
+component EmptyNote {
+    height: 2px + 36px + 12.5px * 1.45;
+    Path {
+        width: root.width;
+        height: root.height;
+        viewbox-width: self.width / 1px;
+        viewbox-height: self.height / 1px;
+        commands: StartUtil.dash-path(root.width / 1px, root.height / 1px, 12);
+        stroke: Theme.border-strong;
+        stroke-width: 1px;
+    }
+    LineText {
+        width: root.width;
+        text: "Workspaces you add show up here.";
+        font-size: 12.5px;
+        color: Theme.text-muted;
+        horizontal-alignment: center;
+    }
+}
+
+// The "Open a workspace" card: Choose folder…, the list of known workspaces.
+component OpenCard {
+    in property <bool> short;
+    PanelCard {
+        width: root.width;
+        inset: 0;
+        VerticalLayout {
+            padding-left: root.short ? 20px : 24px;
+            padding-right: root.short ? 20px : 24px;
+            padding-top: root.short ? 18px : 24px;
+            padding-bottom: root.short ? 18px : 24px;
+            CardTitle {
+                text: "Open a workspace";
+            }
+            Rectangle {
+                height: 6px;
+            }
+            WrapText {
+                text: "Pick a folder that's already a Hangar workspace, or any folder to turn into one.";
+                font-size: 13px;
+                lh: 1.5;
+                color: Theme.text-secondary;
+            }
+            Rectangle {
+                height: 18px;
+            }
+            Button {
+                text: "Choose folder…";
+                icon: Icons.folder-open;
+                icon-size: PickerApi.busy ? 15px : 16px;
+                busy: PickerApi.busy;
+                enabled: !PickerApi.busy;
+                kind: ButtonKind.primary;
+                size: ButtonSize.large;
+                clicked => {
+                    PickerApi.choose();
+                }
+            }
+            Rectangle {
+                height: 18px;
+            }
+            PanelLabel {
+                text: "WORKSPACES";
+            }
+            Rectangle {
+                height: 8px;
+            }
+            if PickerApi.list-loaded && PickerApi.list.length == 0: EmptyNote { }
+            // .recent-list: max-height 248 (200 when short), scrolls; margin 0 -4px, padding 2 4
+            if PickerApi.list-loaded && PickerApi.list.length > 0: Rectangle {
+                height: list.height;
+                list := ScrollArea {
+                    x: -4px;
+                    width: parent.width + 8px;
+                    property <length> full: rows.preferred-height + 4px;
+                    height: min(root.short ? 200px : 248px, self.full);
+                    content-height: self.full;
+                    rows := VerticalLayout {
+                        x: 4px;
+                        y: 2px;
+                        width: list.width - 8px - (list.scrollable ? 8px : 0);
+                        height: self.preferred-height;
+                        spacing: 5px;
+                        for w in PickerApi.list: RecentRow {
+                            w: w;
+                            busy: PickerApi.busy;
+                            activate => {
+                                PickerApi.consider(w.path);
+                            }
+                            remove => {
+                                PickerApi.forget(w.path);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The "Set up a new workspace" card for a folder that isn't a workspace yet.
+component SetupCard {
+    in property <bool> short;
+    PanelCard {
+        width: root.width;
+        inset: 0;
+        VerticalLayout {
+            padding-left: root.short ? 20px : 24px;
+            padding-right: root.short ? 20px : 24px;
+            padding-top: root.short ? 18px : 24px;
+            padding-bottom: root.short ? 18px : 24px;
+            // .link-back (margin-bottom 12)
+            HorizontalLayout {
+                alignment: start;
+                LinkBack {
+                    // padding 4 + a 12.5px line (the kit's is 27 px)
+                    height: 8px + 12.5px * 1.45;
+                    enabled: !PickerApi.busy;
+                    clicked => {
+                        PickerApi.cancel-pending();
+                    }
+                }
+            }
+            Rectangle {
+                height: 12px;
+            }
+            CardTitle {
+                text: "Set up a new workspace";
+            }
+            // the h2's 6 px margin collapses into the path chip's 10 px (SetupPreview's top)
+            SetupPreview {
+                path: PickerApi.pending-path;
+                entry-count: PickerApi.pending.entry-count;
+            }
+            Rectangle {
+                height: 20px;
+            }
+            Button {
+                text: "Create workspace";
+                busy: PickerApi.busy;
+                icon-size: 15px;
+                enabled: !PickerApi.busy;
+                kind: ButtonKind.primary;
+                size: ButtonSize.large;
+                clicked => {
+                    PickerApi.init-pending();
+                }
+            }
+        }
+    }
+}
+
+// <WorkspacePicker settings setSettings onOpened />: the landing page (Frame.landing).
+export component WorkspacePicker {
+    // @media (max-height: 620px)
+    property <bool> short: root.height <= 620px;
+    // .landing: radial-gradient(760px 460px at 8% -5%, sec-projects 13 % (17 % dark),
+    // transparent 68%) and radial-gradient(640px 420px at 96% 108%, sec-reference 9 % (11 %
+    // dark), transparent 68%) over the app background, drawn by Rust.
+    property <length> win-w: root.width;
+    property <length> win-h: root.height;
+    property <bool> dark: Theme.dark;
+    function redraw-glows() {
+        PickerApi.glows(root.width, root.height, Theme.bg-app, Theme.sec-projects, Theme.dark ? 0.17 : 0.13, Theme.sec-reference, Theme.dark ? 0.11 : 0.09);
+    }
+    changed win-w => {
+        root.redraw-glows();
+    }
+    changed win-h => {
+        root.redraw-glows();
+    }
+    changed dark => {
+        root.redraw-glows();
+    }
+    init => {
+        root.redraw-glows();
+    }
+    Rectangle {
+        background: Theme.bg-app;
+    }
+    Image {
+        x: PickerApi.glow-a-rect.x;
+        y: PickerApi.glow-a-rect.y;
+        width: PickerApi.glow-a-rect.width;
+        height: PickerApi.glow-a-rect.height;
+        source: PickerApi.glow-a;
+        image-fit: fill;
+    }
+    Image {
+        x: PickerApi.glow-b-rect.x;
+        y: PickerApi.glow-b-rect.y;
+        width: PickerApi.glow-b-rect.width;
+        height: PickerApi.glow-b-rect.height;
+        source: PickerApi.glow-b;
+        image-fit: fill;
+    }
+    Frame {
+        width: root.width;
+        height: root.height;
+        brand: false;
+        center: false;
+        body-background: transparent;
+        // .landing-body: grid minmax(0, 1.05fr) minmax(380px, 448px), centred rows,
+        // max-width 1140, gap and side padding scale with the window (vw).
+        landing := Rectangle {
+            property <length> bw: min(1140px, self.width);
+            property <length> bx: (self.width - self.bw) / 2;
+            property <length> pad-x: clamp(root.width * 0.045, 24px, 56px);
+            property <length> gap: clamp(root.width * 0.045, 28px, 64px);
+            property <length> pad-top: root.short ? 4px : 12px;
+            property <length> pad-bottom: root.short ? 14px : 28px;
+            property <length> content-w: self.bw - 2 * self.pad-x - self.gap;
+            property <length> col2: min(448px, max(380px, self.content-w));
+            property <length> col1: max(0px, self.content-w - self.col2);
+            property <length> tallest: max(hero.preferred-height, cards.preferred-height);
+            property <length> row-h: max(self.height - self.pad-top - self.pad-bottom, self.tallest);
+            // the hero's ::before floor grid: inset -64px -32px -64px -96px
+            property <length> grid-w: self.col1 + 128px;
+            property <length> grid-h: hero.preferred-height + 128px;
+            changed grid-w => {
+                PickerApi.grid-size(self.grid-w, self.grid-h);
+            }
+            changed grid-h => {
+                PickerApi.grid-size(self.grid-w, self.grid-h);
+            }
+            init => {
+                PickerApi.grid-size(self.grid-w, self.grid-h);
+            }
+            preferred-height: max(root.height - 38px, self.pad-top + self.tallest + self.pad-bottom);
+            min-height: self.preferred-height;
+            // overflow: clip
+            Rectangle {
+                x: landing.bx;
+                width: landing.bw;
+                clip: true;
+                Image {
+                    x: hero.x - landing.bx - 96px;
+                    y: hero.y - 64px;
+                    width: landing.grid-w;
+                    height: landing.grid-h;
+                    source: PickerApi.grid;
+                    colorize: Theme.dark ? #ffffff : rgb(15, 23, 42);
+                    opacity: Theme.dark ? 0.064 : 0.09;
+                }
+            }
+            hero := Hero {
+                x: landing.bx + landing.pad-x;
+                y: landing.pad-top + (landing.row-h - self.height) / 2;
+                width: landing.col1;
+                height: self.preferred-height;
+                short: root.short;
+                title-size: clamp(root.width * 0.036, 32px, 42px);
+            }
+            // the right column: one card or the other (remounted on a switch, so it reveals)
+            cards := VerticalLayout {
+                x: landing.bx + landing.pad-x + landing.col1 + landing.gap;
+                y: landing.pad-top + (landing.row-h - self.height) / 2;
+                width: landing.col2;
+                height: self.preferred-height;
+                if !PickerApi.has-pending: OpenCard {
+                    short: root.short;
+                }
+                if PickerApi.has-pending: SetupCard {
+                    short: root.short;
+                }
+            }
+        }
+    }
+    // Debug builds only (HANGAR_TEST_ABOUT=1): the About tab in a stand-in Settings dialog.
+    if AboutApi.preview: AboutPreview { }
+}

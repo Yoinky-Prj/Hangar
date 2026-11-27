@@ -1,0 +1,99 @@
+// App-wide state and the callbacks areas use to reach each other. Owned by the foundation.
+//
+// Who implements which callback (in Rust, with `app.global::<App>().on_...`):
+//   shell (src/shell)          toast, dismiss-toast, copy-text, open-url, minimize,
+//                              toggle-maximize, close-window, show-workspace, leave-workspace,
+//                              retry-boot
+//   workspace area             (none: it reads `ws`, `projects`, `account`)
+//   add-project area           open-add-project
+//   settings area              open-settings
+//   start area                 open-setup, open-update-dialog
+import { ToastData, ToastKind, Rect } from "../kit/kit.slint";
+import { Environment, Settings, WorkspaceView, ProjectEntry, Account, AccountState, RunningJob, UpdateStatus, AppIcons } from "../api/types.slint";
+
+// What the window shows (App.tsx Root).
+export enum Route {
+    splash, // booting: <Splash />
+    start-error, // boot failed: <StartError message />
+    env-blocker, // a required tool is missing: <EnvBlocker env onRetry />
+    picker, // no workspace: <WorkspacePicker />
+    workspace, // <WorkspaceScreen ws />
+}
+
+export global App {
+    // ---- route & boot ----
+    in-out property <Route> route: Route.splash;
+    in-out property <string> boot-error;
+    // Boot again (EnvBlocker's "Check again").
+    callback retry-boot();
+
+    // ---- shared data (set by Rust; read anywhere) ----
+    in-out property <Environment> env;
+    in-out property <Settings> settings;
+    // The open workspace (valid while route == workspace).
+    in-out property <WorkspaceView> ws;
+    // Its projects (scan_projects), kept by the workspace area; other areas read them
+    // (Add project checks for duplicates, Settings counts category use).
+    in-out property <[ProjectEntry]> projects;
+    // GitHub account: account: Account | null | undefined in React.
+    in-out property <AccountState> account-state: AccountState.loading;
+    in-out property <Account> account;
+    in-out property <string> account-error;
+    // Updates (Update.tsx useUpdates): null while loading = !update-loaded.
+    in-out property <bool> update-loaded;
+    in-out property <UpdateStatus> update;
+    // VS Code's logo (useAppIcons).
+    in-out property <AppIcons> icons;
+    // jobs.ts: what's running (clone, import, fetch, pull, branch switch...).
+    in-out property <[RunningJob]> jobs;
+    // This build's version (Cargo package version).
+    in-out property <string> version;
+
+    // ---- window ----
+    in-out property <bool> win-maximized;
+    in-out property <bool> win-active: true;
+    callback minimize();
+    callback toggle-maximize();
+    // The × button: goes through the close guard like Alt+F4.
+    callback close-window();
+
+    // ---- toasts (common.tsx useToast) ----
+    in-out property <[ToastData]> toasts;
+    // toast(kind, text): ok / info go after 4.5 s, errors after 10 s; at most 5 shown.
+    callback toast(ToastKind, string);
+    callback dismiss-toast(int);
+
+    // ---- navigation between areas ----
+    // A workspace was opened or created (WorkspacePicker onOpened, switcher, setup dialog):
+    // show it. The shell re-reads settings and routes to the workspace screen.
+    callback show-workspace(WorkspaceView);
+    // Close the workspace and show the start screen (WorkspaceScreen onLeave).
+    callback leave-workspace();
+    // Open Settings on a tab: "github" | "categories" | "environment" | "workspace" | "about".
+    callback open-settings(string);
+    // Open Add project on a tab: "github" | "url" | "new" | "import".
+    callback open-add-project(string);
+    // Ask before turning a folder into a workspace (WorkspaceSetupDialog).
+    callback open-setup(string, int);
+    // The update dialog (Update button, About tab).
+    callback open-update-dialog();
+
+    // ---- services ----
+    callback copy-text(string);
+    callback open-url(string);
+}
+
+// Where the frameless title bar can drag the window. The bar on screen publishes its height
+// and the x ranges of its controls; src/frame.rs hit-tests everything else in the bar as the
+// window caption (drag, double-click to maximize, Aero Snap, system menu).
+export struct Span {
+    start: length,
+    end: length,
+}
+
+export global Caption {
+    in-out property <length> height: 42px;
+    in-out property <[Span]> no-drag;
+    // Where the minimize button starts (everything right of it is the controls).
+    in-out property <length> controls-start: 100000px;
+}

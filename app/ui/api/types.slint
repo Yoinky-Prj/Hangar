@@ -1,0 +1,299 @@
+// The types of src/api.ts as Slint structs, filled from hangar-core's Rust structs by
+// src/convert.rs. Shared by every area; owned by the foundation (ask before changing a field:
+// all areas depend on these).
+//
+// Slint has no null, so the mapping is:
+//   string | null          -> string, "" = null
+//   number | null          -> int, -1 = null (ahead / behind / counts)
+//   SomeStruct | null      -> `has-x: bool` + `x: SomeStruct` (default-valued when absent)
+//   ISO date strings       -> kept as ISO strings ("" = null); src/convert.rs has rel_time()
+//   u64 byte counts        -> float (Slint ints are 32-bit)
+//   Category.color "#rrggbb" -> `color` (for drawing) + `hex` (to send back)
+// Field names are api.ts's camelCase keys in kebab-case (isGit -> is-git).
+
+export enum Section { projects, reference, archive }
+export enum SourceKind { clone, new, import, adopted }
+
+export struct RemoteInfo {
+    host: string,
+    owner: string,
+    repo: string,
+    url: string,
+}
+
+export struct RepoRef {
+    host: string,
+    owner: string,
+    repo: string,
+}
+
+export struct ProjectMeta {
+    version: int,
+    id: string,
+    // Display name; "" = show owner/repo (or the folder name).
+    name: string,
+    section: Section,
+    has-archived-from: bool,
+    archived-from: Section,
+    archived-at: string,
+    categories: [string],
+    source-kind: SourceKind,
+    has-remote: bool,
+    remote: RemoteInfo,
+    imported-from: string,
+    created-at: string,
+}
+
+export struct ProjectEntry {
+    folder: string,
+    path: string,
+    section: Section,
+    managed: bool,
+    is-git: bool,
+    has-meta: bool,
+    meta: ProjectMeta,
+    modified: string,
+    // Derived (util.ts), filled by convert.rs so every area shows names the same way:
+    // projectTitle(p), projectTitleParts(p) (owner "" = none) and projectSubtitle(p).
+    title: string,
+    title-owner: string,
+    title-name: string,
+    subtitle: string,
+}
+
+export struct Category {
+    id: string,
+    name: string,
+    color: color,
+    hex: string,
+}
+
+export struct WorkspaceConfig {
+    version: int,
+    name: string,
+    created-at: string,
+    categories: [Category],
+}
+
+export struct WorkspaceView {
+    root: string,
+    config: WorkspaceConfig,
+}
+
+export struct FolderInspection {
+    exists: bool,
+    is-workspace: bool,
+    entry-count: int,
+    name: string,
+}
+
+export struct LaunchIntent {
+    workspace: string,
+    start-screen: bool,
+}
+
+export struct UpdateInfo {
+    version: string,
+    notes: string,
+    date: string,
+}
+
+export struct UpdateStatus {
+    current: string,
+    current-notes: string,
+    current-date: string,
+    installed: bool,
+    has-available: bool,
+    available: UpdateInfo,
+}
+
+export struct WorkspaceSummary {
+    path: string,
+    name: string,
+    exists: bool,
+    is-workspace: bool,
+    entry-count: int,
+    projects: int,
+}
+
+export struct CommitInfo {
+    id: string,
+    summary: string,
+    author: string,
+    time: string,
+}
+
+export struct RemoteEntry {
+    name: string,
+    url: string,
+}
+
+export struct GitStatus {
+    branch: string,
+    detached: bool,
+    unborn: bool,
+    staged: int,
+    modified: int,
+    untracked: int,
+    conflicted: int,
+    upstream: string,
+    ahead: int, // -1 = no upstream
+    behind: int, // -1 = no upstream
+    unpushed: int,
+    unpushed-capped: bool,
+    remotes: [RemoteEntry],
+    has-last-commit: bool,
+    last-commit: CommitInfo,
+    submodules: int,
+    worktrees: int,
+    default-branch: string,
+    shallow: bool,
+    single-branch: bool,
+}
+
+// A repo's status as the list keeps it: Record<string, GitStatus | null>, plus "not loaded".
+export enum StatusState { loading, ok, failed }
+
+export struct LocalBranch {
+    name: string,
+    current: bool,
+    upstream: string,
+    upstream-gone: bool,
+    ahead: int,
+    behind: int,
+    has-last-commit: bool,
+    last-commit: CommitInfo,
+    safe-to-delete: bool,
+}
+
+export struct RemoteBranch {
+    name: string,
+    remote: string,
+    branch: string,
+    has-last-commit: bool,
+    last-commit: CommitInfo,
+    local: string,
+}
+
+export struct BranchList {
+    local: [LocalBranch],
+    remote: [RemoteBranch],
+    default-branch: string,
+    detached: bool,
+}
+
+export struct SubmoduleInfo {
+    name: string,
+    path: string,
+    abs-path: string,
+    url: string,
+    has-remote: bool,
+    remote: RepoRef,
+    initialized: bool,
+    recorded: string,
+    checked-out: string,
+    moved: bool,
+    has-status: bool,
+    status: GitStatus,
+}
+
+export struct Settings {
+    workspaces: [string],
+    last-workspace: string,
+    github-client-id: string,
+}
+
+export struct Tool {
+    name: string,
+    found: bool,
+    path: string,
+    required: bool,
+    note: string,
+}
+
+export struct Environment {
+    tools: [Tool],
+    ready: bool,
+}
+
+export struct TokenInfo {
+    // "device" (signed in through github.com) or "pat"
+    kind: string,
+    expires-at: string,
+    renews: bool,
+    renew-until: string,
+    pat-expires: string,
+}
+
+export struct Account {
+    login: string,
+    name: string,
+    avatar-url: string,
+    // The avatar, once downloaded (empty until then).
+    avatar: image,
+    orgs: [string],
+    scopes: string,
+    token: TokenInfo,
+}
+
+// account: Account | null | undefined (React) as a state.
+export enum AccountState { loading, signed-out, signed-in, failed }
+
+export struct GhRepo {
+    full-name: string,
+    owner: string,
+    name: string,
+    private: bool,
+    fork: bool,
+    archived: bool,
+    description: string,
+    pushed-at: string,
+    html-url: string,
+    stars: int,
+    language: string,
+}
+
+export struct DeviceCode {
+    device-code: string,
+    user-code: string,
+    verification-uri: string,
+    expires-in: int,
+    interval: int,
+}
+
+export struct ImportInspection {
+    path: string,
+    folder: string,
+    is-git: bool,
+    has-remote: bool,
+    remote: RepoRef,
+    suggested-name: string,
+}
+
+export struct ImportReport {
+    files: float,
+    bytes: float,
+    skipped-dirs: [string],
+    skipped-links: [string],
+}
+
+export struct JobProgress {
+    job-id: string,
+    stage: string,
+    current: float,
+    total: float,
+    bytes: float,
+    detail: string,
+}
+
+export struct AppIcons {
+    has-vscode: bool,
+    vscode: image,
+}
+
+// jobs.ts RunningJob, as shown by CloseGuard and the Update dialog.
+export struct RunningJob {
+    id: int,
+    label: string,
+    cancellable: bool,
+}

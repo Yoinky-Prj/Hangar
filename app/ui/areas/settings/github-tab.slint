@@ -1,0 +1,376 @@
+// GitHubTab (SettingsDialog.tsx): checking, the signed-in account (account card, token line,
+// organizations) or the two ways to sign in (device code, personal access token).
+import { Theme, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, TextField, Card, Pill, Overlay } from "../../kit/kit.slint";
+import { App } from "../../shell/app.slint";
+import { AccountState } from "../../api/types.slint";
+import { SettingsApi } from "api.slint";
+import { LineText, ParaText, HintText, RichHint, PaneHead, SelectableText } from "parts.slint";
+
+// .card h4: 13.5px / 600 in a 1.45 line box, 6 px above the card's content.
+export component CardTitle {
+    in property <string> text;
+    VerticalLayout {
+        padding-bottom: 6px;
+        LineText {
+            text: root.text;
+            font-size: 13.5px;
+            font-weight: 600;
+            color: Theme.text;
+        }
+    }
+}
+
+// <div className="callout danger"><CircleX size={15} /><div>{accountError}</div></div>.
+// The kit's Callout pads its text by the half-leading on top of line-height-factor, which
+// already holds it (2 px taller than CSS), so the settings area draws its own.
+component ErrorCallout {
+    in property <string> text;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: Theme.danger-border;
+        background: Theme.danger-soft;
+        clip: true;
+        // border-left: 3px solid var(--danger)
+        Rectangle {
+            x: 0;
+            width: 3px;
+            background: Theme.danger;
+        }
+    }
+    HorizontalLayout {
+        // padding 11px 13px inside the border (3 px on the left)
+        padding-left: 3px + 13px;
+        padding-right: 1px + 13px;
+        padding-top: 1px + 11px;
+        padding-bottom: 1px + 11px;
+        spacing: 10px;
+        VerticalLayout {
+            alignment: start;
+            padding-top: 2px;
+            Icon {
+                source: Icons.circle-x;
+                size: 15px;
+                tint: Theme.danger;
+            }
+        }
+        ParaText {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: 12.5px;
+            lh: 1.5;
+        }
+    }
+}
+
+// account === undefined: <div className="hint row"><LoaderCircle className="spin" /> Checking…</div>
+component Checking {
+    HorizontalLayout {
+        spacing: 8px;
+        alignment: start;
+        VerticalLayout {
+            alignment: center;
+            Spinner {
+                size: 14px;
+                tint: Theme.text-secondary;
+            }
+        }
+        HintText {
+            text: "Checking…";
+        }
+    }
+}
+
+// The signed-in view: account card and organizations.
+component AccountView {
+    property <length> gap: Overlay.window-height <= 600px ? 12px : 16px;
+    VerticalLayout {
+        PaneHead {
+            title: "GitHub";
+            text: "Connected account used for cloning private repos and browsing your repositories.";
+        }
+        Rectangle {
+            height: root.gap;
+        }
+        // .card.account-card
+        Card {
+            HorizontalLayout {
+                spacing: 14px;
+                if App.account.avatar-url != "": VerticalLayout {
+                    alignment: center;
+                    // <img width=46 height=46 className="account-avatar">: round, 2 px strong border
+                    Rectangle {
+                        width: 46px;
+                        height: 46px;
+                        border-radius: 23px;
+                        border-width: 2px;
+                        border-color: Theme.border-strong;
+                        clip: true;
+                        Image {
+                            x: 2px;
+                            y: 2px;
+                            width: 42px;
+                            height: 42px;
+                            source: App.account.avatar;
+                            image-fit: cover;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    LineText {
+                        text: App.account.login;
+                        font-size: 15px;
+                        font-weight: 700;
+                        color: Theme.text;
+                    }
+                    if App.account.name != "": LineText {
+                        text: App.account.name;
+                        font-size: 13px;
+                        color: Theme.text-secondary;
+                    }
+                    Rectangle {
+                        height: 4px;
+                    }
+                    HintText {
+                        text: SettingsApi.token-line(App.account.token);
+                    }
+                    if App.account.scopes != "": HintText {
+                        text: "Token scopes: " + App.account.scopes;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: "Sign out";
+                        icon: Icons.log-out;
+                        clicked => {
+                            SettingsApi.sign-out();
+                            SettingsApi.refocus-dialog += 1;
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 12px;
+        }
+        Card {
+            CardTitle {
+                text: "Organizations";
+            }
+            if App.account.orgs.length > 0: VerticalLayout {
+                padding-bottom: 10px;
+                FlexboxLayout {
+                    spacing: 6px;
+                    for o in App.account.orgs: Pill {
+                        text: o;
+                        in-card: true;
+                    }
+                }
+            }
+            if App.account.orgs.length == 0: VerticalLayout {
+                padding-bottom: 8px;
+                HintText {
+                    text: "None visible to this sign-in.";
+                }
+            }
+            RichHint {
+                text: "Repos you own and repos from these organizations go to **Projects** by default; everything else to **Reference**. If an organization's repos are missing, an owner of that organization may need to approve your OAuth App (or authorize your token for SSO).";
+            }
+        }
+    }
+}
+
+// .device-code: the user code, big mono on the accent tint (selectable).
+component DeviceCodeBox inherits Rectangle {
+    in property <string> code;
+    border-radius: Theme.r-md;
+    border-width: 1px;
+    border-color: Theme.accent-border;
+    background: Theme.accent-soft;
+    HorizontalLayout {
+        padding-left: 17px;
+        padding-right: 17px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        SelectableText {
+            text: root.code;
+            font-family: Theme.mono;
+            font-size: 20px;
+            font-weight: 700;
+            color: Theme.accent;
+            letter-spacing: 2.8px; // 0.14em
+        }
+    }
+}
+
+// The signed-out view: an error from loading the account, then the two sign-in cards.
+component SignInView {
+    property <length> gap: Overlay.window-height <= 600px ? 12px : 16px;
+    VerticalLayout {
+        PaneHead {
+            title: "GitHub";
+            text: "Sign in to browse and clone your own and your organizations' repositories.";
+        }
+        Rectangle {
+            height: root.gap;
+        }
+        if App.account-error != "": VerticalLayout {
+            padding-bottom: 12px;
+            ErrorCallout {
+                text: App.account-error;
+            }
+        }
+        Card {
+            CardTitle {
+                text: "Sign in with a device code (recommended)";
+            }
+            VerticalLayout {
+                padding-bottom: 10px;
+                RichHint {
+                    text: "You approve Hangar on github.com; no password or token is typed here. This needs a free GitHub OAuth App, made once: github.com → Settings → Developer settings → OAuth Apps → New OAuth App. Any homepage and callback URL works (for example `http://localhost`). Tick **Enable Device Flow**, then copy its Client ID here.";
+                }
+            }
+            if SettingsApi.has-device: VerticalLayout {
+                VerticalLayout {
+                    padding-bottom: 6px;
+                    HintText {
+                        text: "Open the GitHub page and enter this code:";
+                    }
+                }
+                HorizontalLayout {
+                    padding-bottom: 10px;
+                    spacing: 8px;
+                    alignment: start;
+                    DeviceCodeBox {
+                        code: SettingsApi.device.user-code;
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Button {
+                            icon: Icons.copy;
+                            icon-only: true;
+                            tooltip: "Copy code";
+                            clicked => {
+                                SettingsApi.copy-code();
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    Button {
+                        kind: ButtonKind.primary;
+                        icon: Icons.external-link;
+                        text: "Open " + SettingsApi.device-label;
+                        clicked => {
+                            SettingsApi.open-verification();
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        VerticalLayout {
+                            alignment: center;
+                            Spinner {
+                                size: 13px;
+                                tint: Theme.text-secondary;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            HintText {
+                                text: "Waiting for approval…";
+                                wrap: TextWrap.no-wrap;
+                            }
+                        }
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                    }
+                    Button {
+                        text: "Cancel";
+                        clicked => {
+                            SettingsApi.cancel-device();
+                            SettingsApi.refocus-dialog += 1;
+                        }
+                    }
+                }
+            }
+            if !SettingsApi.has-device: VerticalLayout {
+                HorizontalLayout {
+                    spacing: 8px;
+                    TextField {
+                        horizontal-stretch: 1;
+                        mono: true;
+                        placeholder: "OAuth App Client ID (e.g. Ov23li…)";
+                        text <=> SettingsApi.client-id-input;
+                    }
+                    Button {
+                        kind: ButtonKind.primary;
+                        text: "Sign in";
+                        enabled: !SettingsApi.busy && SettingsApi.trim(SettingsApi.client-id-input) != "";
+                        clicked => {
+                            SettingsApi.start-device();
+                            SettingsApi.refocus-dialog += 1;
+                        }
+                    }
+                }
+                VerticalLayout {
+                    padding-top: 10px;
+                    HintText {
+                        text: "Works with token expiration on or off in your OAuth App. Short-lived tokens are renewed automatically.";
+                    }
+                }
+            }
+        }
+        Rectangle {
+            height: 12px;
+        }
+        Card {
+            CardTitle {
+                text: "Or use a personal access token";
+            }
+            VerticalLayout {
+                padding-bottom: 10px;
+                RichHint {
+                    text: "Create one at github.com → Settings → Developer settings → Personal access tokens. A classic token needs the `repo` and `read:org` scopes. It is stored in Windows Credential Manager, not in a file.";
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                TextField {
+                    horizontal-stretch: 1;
+                    mono: true;
+                    input-type: InputType.password;
+                    placeholder: "ghp_… or github_pat_…";
+                    text <=> SettingsApi.token-input;
+                }
+                Button {
+                    text: "Save token";
+                    icon: Icons.key-round;
+                    enabled: !SettingsApi.busy && SettingsApi.trim(SettingsApi.token-input) != "";
+                    clicked => {
+                        SettingsApi.sign-in-token(SettingsApi.token-input);
+                        SettingsApi.refocus-dialog += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component GitHubTab {
+    // useState initial values on mount (clientId from settings, no device, empty token)
+    init => {
+        SettingsApi.github-shown();
+    }
+    VerticalLayout {
+        if App.account-state == AccountState.loading: Checking { }
+        if App.account-state == AccountState.signed-in: AccountView { }
+        if App.account-state == AccountState.signed-out || App.account-state == AccountState.failed: SignInView { }
+    }
+}

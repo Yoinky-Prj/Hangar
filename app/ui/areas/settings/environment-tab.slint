@@ -1,0 +1,23 @@
+// EnvironmentTab (SettingsDialog.tsx): what the environment check found, one .tool-row each.
+import { Overlay } from "../../kit/kit.slint";
+import { App } from "../../shell/app.slint";
+import { PaneHead, ToolRow } from "parts.slint";
+
+export component EnvironmentTab {
+    property <length> gap: Overlay.window-height <= 600px ? 12px : 16px;
+    VerticalLayout {
+        PaneHead {
+            title: "Environment";
+            text: "Hangar has git and GitHub access built in, so it doesn't need Git or the GitHub CLI installed. The rest are optional helpers.";
+        }
+        Rectangle {
+            height: root.gap;
+        }
+        VerticalLayout {
+            spacing: 8px;
+            for t in App.env.tools: ToolRow {
+                tool: t;
+            }
+        }
+    }
+}

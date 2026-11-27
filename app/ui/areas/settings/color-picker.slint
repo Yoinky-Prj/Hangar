@@ -1,0 +1,553 @@
+// <input type="color">: the swatch (base.css) and its colour picker popover. WebView2 shows
+// Chromium's native popover here; the Slint app draws one in its own look instead (the kit's
+// popover frame, buttons, inputs and segmented control), with Chromium's behaviour: the colour
+// well, the hue slider, an eyedropper, HEX / RGB / HSL fields, live updates to the owner,
+// Esc to undo then close, Enter or an outside press to close. Rust keeps the picker's model
+// (src/areas/settings/color.rs) and publishes it as SettingsApi.picker; this draws it and
+// reports the pointer, keys and typing.
+import { Theme, Ease, Overlay, Rect, FocusState, FocusOutline, TipTrigger, Shadow, Specular, Button, ButtonKind, TextField, Segmented } from "../../kit/kit.slint";
+import { SettingsApi } from "api.slint";
+
+// <input type="color">: base.css's 30 px swatch (strong border, 3 px padding, 5 px inner
+// radius); hover turns the border accent and grows it 4 % (the software renderer can't scale,
+// so the box itself grows around its centre). A click opens the colour picker under it (a
+// second click closes it); while it's open the swatch keeps its hover look (as Blink does for
+// the popup's owner) and follows the picker's value live, as onChange does.
+export component ColorSwatch {
+    in property <string> key;
+    in property <string> hex;
+    in property <string> tooltip: "Category color";
+    // the picker changed the value (onChange)
+    callback picked(string);
+    property <bool> owns: SettingsApi.picker.open && SettingsApi.picker.key == root.key;
+    property <int> seq: SettingsApi.picker.seq;
+    changed seq => {
+        if SettingsApi.picker.key == root.key && SettingsApi.picker.hex != root.hex {
+            root.picked(SettingsApi.picker.hex);
+        }
+    }
+    // Esc / Enter closed the picker: focus comes back here
+    property <int> refocus: SettingsApi.picker.refocus;
+    changed refocus => {
+        if SettingsApi.picker.key == root.key {
+            fs.focus();
+        }
+    }
+    function toggle() {
+        if root.owns {
+            SettingsApi.picker-close(false);
+        } else {
+            SettingsApi.picker-open(root.key, root.hex, {
+                x: root.absolute-position.x,
+                y: root.absolute-position.y,
+                width: root.width,
+                height: root.height,
+            });
+        }
+    }
+    property <bool> hovered: ta.has-hover || root.owns;
+    property <float> scale: root.hovered ? 1.04 : 1;
+    animate scale { duration: Theme.dur-fast; }
+    property <bool> focus-visible: fs.has-focus && FocusState.keyboard;
+    width: 30px;
+    height: 30px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.tooltip;
+    accessible-action-default => {
+        root.toggle();
+    }
+    face := Rectangle {
+        x: root.width * (1 - root.scale) / 2;
+        y: root.height * (1 - root.scale) / 2;
+        width: root.width * root.scale;
+        height: root.height * root.scale;
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: root.hovered ? Theme.accent : Theme.border-strong;
+        background: Theme.bg-surface;
+        animate border-color { duration: Theme.dur-fast; }
+        Rectangle {
+            x: 4px * root.scale;
+            y: 4px * root.scale;
+            width: parent.width - 8px * root.scale;
+            height: parent.height - 8px * root.scale;
+            border-radius: 5px;
+            background: SettingsApi.parse-color(root.hex);
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: root.focus-visible;
+        radius: Theme.r-md;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                root.toggle();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            fs.focus();
+            root.toggle();
+        }
+    }
+    TipTrigger {
+        // no title tooltip over the swatch while its popover is open (as in WebView2)
+        text: root.owns ? "" : root.tooltip;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// A drag handle: a circle in the colour under it with a 2 px white border and a soft shadow;
+// keyboard focus adds the app's accent ring (:focus-visible).
+component Ring {
+    in property <length> size;
+    in property <color> fill;
+    in property <bool> focused;
+    width: root.size;
+    height: root.size;
+    if root.focused: Rectangle {
+        x: -3px;
+        y: -3px;
+        width: root.size + 6px;
+        height: root.size + 6px;
+        border-radius: self.width / 2;
+        border-width: 2px;
+        border-color: Theme.accent;
+    }
+    Rectangle {
+        border-radius: root.size / 2;
+        border-width: 2px;
+        border-color: #ffffff;
+        background: root.fill;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-blur: 3px;
+        drop-shadow-color: #00000059;
+    }
+}
+
+// One value field: the kit's input showing Rust's value; every edit is reported and answered
+// with the text to show (a rejected keystroke, or the upper-cased hex).
+component PickerField {
+    in property <string> value;
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> mono;
+    out property <bool> has-focus: tf.has-focus;
+    // input event: returns the text to show
+    callback edited(string) -> string;
+    callback blurred();
+    callback accepted();
+    // Tab into it: focus + select all
+    public function focus-select() {
+        tf.focus();
+        tf.select-all();
+    }
+    height: 32px;
+    forward-focus: tf;
+    changed value => {
+        if tf.text != root.value {
+            tf.text = root.value;
+        }
+    }
+    property <bool> focused: tf.has-focus;
+    changed focused => {
+        if !self.focused {
+            root.blurred();
+        }
+    }
+    tf := TextField {
+        width: root.width;
+        init => {
+            self.text = root.value;
+        }
+        mono: root.mono;
+        label: root.label;
+        tooltip: root.label;
+        placeholder: root.placeholder;
+        edited(t) => {
+            let shown = root.edited(t);
+            if self.text != shown {
+                self.text = shown;
+            }
+        }
+        accepted => {
+            root.accepted();
+        }
+    }
+}
+
+// The popover, in the app's popover look (.ws-pop: elevated surface, strong border, 12 px
+// radius, the large shadow, fade-and-rise entrance): the colour well, the eyedropper, the
+// current colour and the hue slider, the format (HEX / RGB / HSL) and its fields.
+// Placed by its owner layer: `origin-*` is the layer's window position, the dialog's clip runs
+// from `top-edge` to `bottom-edge` (window coordinates). It opens 6 px under the swatch, left
+// edges together, and above it when the dialog has no room below and more above.
+export component ColorPicker {
+    in property <length> origin-x;
+    in property <length> origin-y;
+    in property <length> top-edge;
+    in property <length> bottom-edge;
+    property <length> w: 258px; // 1 + 12 + the 232 px well + 12 + 1
+    property <length> h: 293px;
+    property <Rect> anchor: SettingsApi.picker.anchor;
+    property <length> below: root.anchor.y + root.anchor.height + 6px;
+    property <length> room-below: root.bottom-edge - root.below;
+    property <length> room-above: root.anchor.y - 6px - root.top-edge;
+    property <bool> flip: root.below + root.h > root.bottom-edge && root.room-above > root.room-below;
+    property <int> format: SettingsApi.picker.format;
+    property <bool> hex: root.format == 0;
+    property <string> format-id: root.hex ? "hex" : root.format == 1 ? "rgb" : "hsl";
+    // Tab order: well ring, eyedropper, hue ring, the shown fields
+    property <int> stops: root.hex ? 4 : 6;
+    property <int> current: well-fs.has-focus ? 0 : eye.has-focus ? 1 : hue-fs.has-focus ? 2
+        : f0.has-focus ? 3 : f1.has-focus ? 4 : f2.has-focus ? 5 : -1;
+    function focus-stop(i: int) {
+        if i == 0 {
+            well-fs.focus();
+        } else if i == 1 {
+            eye.focus();
+        } else if i == 2 {
+            hue-fs.focus();
+        } else if i == 3 {
+            f0.focus-select();
+        } else if i == 4 {
+            f1.focus-select();
+        } else if i == 5 {
+            f2.focus-select();
+        }
+    }
+    // The format as the segmented control picks it: Rust steps through RGB > HSL > HEX.
+    function set-format(id: string) {
+        let target = id == "hex" ? 0 : id == "rgb" ? 1 : 2;
+        let steps = mod(mod(target + 2, 3) - mod(root.format + 2, 3) + 3, 3);
+        if steps >= 1 {
+            SettingsApi.picker-format(1);
+        }
+        if steps == 2 {
+            SettingsApi.picker-format(1);
+        }
+    }
+    function publish() {
+        Overlay.popover-rect = { x: root.absolute-position.x, y: root.absolute-position.y, width: root.w, height: root.h };
+    }
+    x: root.anchor.x - root.origin-x;
+    y: (root.flip ? root.anchor.y - 6px - root.h : root.below) - root.origin-y;
+    width: root.w;
+    height: root.h;
+    accessible-role: AccessibleRole.groupbox;
+    accessible-label: "Color picker";
+    init => {
+        root.publish();
+        well-fs.focus();
+    }
+    changed x => {
+        root.publish();
+    }
+    changed y => {
+        root.publish();
+    }
+    // a press outside it and its swatch
+    property <int> outside: Overlay.popover-outside;
+    changed outside => {
+        SettingsApi.picker-outside(root.outside);
+    }
+    // entrance: fade in and rise 4 px (the kit popover's), towards the swatch when flipped
+    property <bool> mounted;
+    property <float> shown: root.mounted ? 1 : 0;
+    animate shown { duration: Theme.d160; easing: Ease.spring; }
+    Timer {
+        interval: 1ms;
+        running: !root.mounted;
+        triggered => {
+            root.mounted = true;
+        }
+    }
+
+    root-fs := FocusScope {
+        y: (1 - root.shown) * (root.flip ? -4px : 4px);
+        opacity: root.shown;
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                SettingsApi.picker-escape();
+                return accept;
+            }
+            if e.text == Key.Return {
+                SettingsApi.picker-close(true);
+                return accept;
+            }
+            if e.text == Key.Tab || e.text == Key.Backtab {
+                if e.text == Key.Backtab || e.modifiers.shift {
+                    root.focus-stop(root.current > 0 ? root.current - 1 : root.stops - 1);
+                } else {
+                    root.focus-stop(mod(root.current + 1, root.stops));
+                }
+                return accept;
+            }
+            reject
+        }
+        Shadow {
+            width: root.w;
+            height: root.h;
+            elevation: Theme.shadow-lg;
+            radius: Theme.r-lg;
+        }
+        Rectangle {
+            width: root.w;
+            height: root.h;
+            border-radius: Theme.r-lg;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.bg-elevated;
+            Specular {
+                width: parent.width;
+                height: parent.height;
+                radius: Theme.r-lg;
+            }
+        }
+        // a press on an empty part takes focus off the rings
+        TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    root-fs.focus();
+                }
+            }
+        }
+
+        // the colour well: hsl(h, 100%, 50%) under a white ramp (left to right) and a black
+        // ramp (bottom to top), 232 x 138 (color.rs picks in these pixels), rounded. The
+        // layers are square and the corners are rounded by an opaque cover drawn over them:
+        // a rounded clip antialiases each layer on its own, which let the white and hue layers
+        // leak out as a light fringe along the dark edges.
+        Rectangle {
+            x: 13px;
+            y: 13px;
+            width: 232px;
+            height: 138px;
+            clip: true;
+            Rectangle {
+                background: SettingsApi.picker.well-hue;
+            }
+            Rectangle {
+                background: @linear-gradient(90deg, #ffffffff 1%, #ffffff00 99%);
+            }
+            Rectangle {
+                background: @linear-gradient(0deg, #000000ff 1%, #00000000 99%);
+            }
+            Ring {
+                x: SettingsApi.picker.well-x * 1px - 7px;
+                y: SettingsApi.picker.well-y * 1px - 7px;
+                size: 14px;
+                fill: SettingsApi.picker.well-color;
+                focused: well-fs.has-focus && FocusState.keyboard;
+            }
+            TouchArea {
+                mouse-cursor: MouseCursor.crosshair;
+                pointer-event(e) => {
+                    if e.kind == PointerEventKind.down {
+                        well-fs.focus();
+                        SettingsApi.picker-well(floor(self.mouse-x / 1px), floor(self.mouse-y / 1px));
+                    }
+                }
+                moved => {
+                    if self.pressed {
+                        SettingsApi.picker-well(floor(self.mouse-x / 1px), floor(self.mouse-y / 1px));
+                    }
+                }
+            }
+            well-fs := FocusScope {
+                width: 0px;
+                height: 0px;
+                accessible-role: AccessibleRole.slider;
+                accessible-label: "Color";
+                key-pressed(e) => {
+                    let dir = e.text == Key.LeftArrow ? 1 : e.text == Key.RightArrow ? 2 : e.text == Key.UpArrow ? 3 : e.text == Key.DownArrow ? 4 : 0;
+                    if dir != 0 {
+                        SettingsApi.picker-move(true, dir, e.modifiers.control);
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            // The rounded corners: a thick ring in the popover's colour whose inner edge is the
+            // well's 8 px radius (its outer part lies on the popover's padding, same colour).
+            Rectangle {
+                x: -8px;
+                y: -8px;
+                width: parent.width + 16px;
+                height: parent.height + 16px;
+                border-radius: Theme.r-md + 8px;
+                border-width: 8px;
+                border-color: Theme.bg-elevated;
+            }
+            // In light mode a faint line keeps a white corner reading as a box (the dark
+            // theme's border tint would show as a pale line on black).
+            if !Theme.dark: Rectangle {
+                border-radius: Theme.r-md;
+                border-width: 1px;
+                border-color: Theme.border-subtle;
+            }
+        }
+
+        // eyedropper (pick a colour anywhere on screen)
+        eye := Button {
+            x: 13px;
+            y: 163px;
+            icon: @image-url("pipette.svg");
+            icon-size: 15px;
+            icon-only: true;
+            kind: SettingsApi.picker.eyedropping ? ButtonKind.default : ButtonKind.ghost;
+            tooltip: "Pick a color from the screen";
+            label: "Eye dropper";
+            clicked => {
+                SettingsApi.picker-eyedropper();
+            }
+        }
+
+        // the current colour
+        Rectangle {
+            x: 53px;
+            y: 163px;
+            width: 32px;
+            height: 32px;
+            border-radius: Theme.r-md;
+            border-width: 1px;
+            border-color: Theme.border-strong;
+            background: Theme.bg-surface;
+            Rectangle {
+                x: 3px;
+                y: 3px;
+                width: parent.width - 6px;
+                height: parent.height - 6px;
+                border-radius: 5px;
+                background: SettingsApi.picker.selected;
+            }
+        }
+
+        // the hue slider: a 10 px rainbow pill, 148 px (color.rs HUE_W), and its ring
+        Rectangle {
+            x: 97px;
+            y: 174px;
+            width: 148px;
+            height: 10px;
+            border-radius: 5px;
+            background: @linear-gradient(90deg, #ff0000 1%, #ff00ff 17%, #0000ff 33%, #00ffff 50%, #00ff00 67%, #ffff00 83%, #ff0000 99%);
+        }
+        Ring {
+            x: 97px + SettingsApi.picker.hue-x * 1px - 8px;
+            y: 171px;
+            size: 16px;
+            fill: SettingsApi.picker.hue-color;
+            focused: hue-fs.has-focus && FocusState.keyboard;
+        }
+        TouchArea {
+            x: 97px;
+            y: 163px;
+            width: 148px;
+            height: 32px;
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    hue-fs.focus();
+                    SettingsApi.picker-hue(floor(self.mouse-x / 1px));
+                }
+            }
+            moved => {
+                if self.pressed {
+                    SettingsApi.picker-hue(floor(self.mouse-x / 1px));
+                }
+            }
+        }
+        hue-fs := FocusScope {
+            width: 0px;
+            height: 0px;
+            accessible-role: AccessibleRole.slider;
+            accessible-label: "Hue";
+            key-pressed(e) => {
+                let dir = e.text == Key.LeftArrow ? 1 : e.text == Key.RightArrow ? 2 : e.text == Key.UpArrow ? 3 : e.text == Key.DownArrow ? 4 : 0;
+                if dir != 0 {
+                    SettingsApi.picker-move(false, dir, e.modifiers.control);
+                    return accept;
+                }
+                reject
+            }
+        }
+
+        // the format
+        Segmented {
+            x: 13px;
+            y: 207px;
+            width: 232px;
+            items: [{ id: "hex", label: "HEX" }, { id: "rgb", label: "RGB" }, { id: "hsl", label: "HSL" }];
+            value: root.format-id;
+            changed-to(id) => {
+                root.set-format(id);
+            }
+        }
+
+        // the format's fields (HEX: one; RGB / HSL: three)
+        f0 := PickerField {
+            x: 13px;
+            y: 248px;
+            width: root.hex ? 232px : 72px;
+            mono: root.hex;
+            value: SettingsApi.picker.f0;
+            label: root.hex ? "Hex" : root.format == 1 ? "Red" : "Hue";
+            placeholder: root.hex ? "#" : root.format == 1 ? "R" : "H";
+            edited(t) => {
+                SettingsApi.picker-field(0, t)
+            }
+            blurred => {
+                SettingsApi.picker-field-blur(0);
+            }
+            accepted => {
+                SettingsApi.picker-close(true);
+            }
+        }
+        f1 := PickerField {
+            x: 93px;
+            y: 248px;
+            width: 72px;
+            visible: !root.hex;
+            value: SettingsApi.picker.f1;
+            label: root.format == 1 ? "Green" : "Saturation";
+            placeholder: root.format == 1 ? "G" : "S";
+            edited(t) => {
+                SettingsApi.picker-field(1, t)
+            }
+            blurred => {
+                SettingsApi.picker-field-blur(1);
+            }
+            accepted => {
+                SettingsApi.picker-close(true);
+            }
+        }
+        f2 := PickerField {
+            x: 173px;
+            y: 248px;
+            width: 72px;
+            visible: !root.hex;
+            value: SettingsApi.picker.f2;
+            label: root.format == 1 ? "Blue" : "Lightness";
+            placeholder: root.format == 1 ? "B" : "L";
+            edited(t) => {
+                SettingsApi.picker-field(2, t)
+            }
+            blurred => {
+                SettingsApi.picker-field-blur(2);
+            }
+            accepted => {
+                SettingsApi.picker-close(true);
+            }
+        }
+    }
+}

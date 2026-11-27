@@ -1,0 +1,617 @@
+// Sidebar.tsx: Add project, the section / view list with counts, categories, needs setup, the
+// GitHub account and Settings (workspace.css .sidebar, .side-*).
+import { Theme, Ease, Icons, Icon, Button, ButtonKind, ButtonSize, Dot, Specular, FocusOutline, FocusState, TipTrigger, ScrollArea } from "../../kit/kit.slint";
+import { Category, Account, AccountState, Section } from "../../api/types.slint";
+import { ViewRef, ViewKind, ViewCounts } from "api.slint";
+
+// <button className="btn primary side-add-btn">: full width, flex-start, 34 px (31 compact),
+// radius 9, the Ctrl+N badge on the right. The kit Button centres its content, so this is
+// the .btn.primary look laid out the side-add way.
+component AddButton {
+    in property <bool> compact;
+    callback clicked();
+    property <bool> hovered: ta.has-hover;
+    property <bool> pressed: ta.pressed;
+    property <float> scale: root.pressed ? 0.98 : 1;
+    animate scale { duration: Theme.d80; easing: Ease.out; }
+    height: root.compact ? 31px : 34px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: "Add project";
+    accessible-action-default => {
+        root.clicked();
+    }
+    face := Rectangle {
+        x: root.width * (1 - root.scale) / 2;
+        y: root.height * (1 - root.scale) / 2;
+        width: root.width * root.scale;
+        height: root.height * root.scale;
+        border-radius: 9px;
+        border-width: 1px;
+        border-color: root.hovered ? Theme.accent-solid-hover : Theme.accent-solid-border;
+        background: root.pressed ? Theme.accent-solid-active : root.hovered ? Theme.accent-solid-hover : Theme.accent-solid;
+        animate background, border-color { duration: Theme.dur-fast; easing: Ease.out; }
+        drop-shadow-offset-y: root.hovered ? 3px : 1px;
+        drop-shadow-blur: root.hovered ? 10px : 3px;
+        drop-shadow-color: root.hovered ? Theme.accent-solid-glow-hover : Theme.accent-solid-glow;
+        Specular {
+            width: parent.width;
+            height: parent.height;
+            radius: 9px;
+            color: root.hovered ? rgba(255, 255, 255, 0.25) : rgba(255, 255, 255, 0.22);
+        }
+    }
+    HorizontalLayout {
+        // padding: 0 10px 0 11px inside the 1 px border
+        padding-left: 12px;
+        padding-right: 11px;
+        spacing: 6px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.plus;
+                size: 15px;
+                tint: Theme.accent-text;
+            }
+        }
+        Text {
+            text: "Add project";
+            font-size: 12.5px;
+            font-weight: 600;
+            color: Theme.accent-text;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        // .side-add-kbd: padding 1px 5px, radius 4, white 18 %, 10px / 600, 0.02em
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: kbd.preferred-width + 10px;
+                height: 10px * 1.45 + 2px;
+                border-radius: 4px;
+                background: rgba(255, 255, 255, 0.18);
+                kbd := Text {
+                    text: "Ctrl+N";
+                    font-size: 10px;
+                    font-weight: 600;
+                    letter-spacing: 0.2px;
+                    color: Theme.accent-text;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: fs.has-focus && FocusState.keyboard;
+        radius: 9px;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        key-released(e) => {
+            if e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    TipTrigger {
+        text: "Add project (Ctrl+N)";
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// <button className="side-item [tone-x] [on]">: icon, label, count.
+component SideItem {
+    in property <image> icon;
+    // A category: a colour dot instead of the icon.
+    in property <bool> is-dot;
+    in property <color> dot-color;
+    in property <string> text;
+    in property <int> count;
+    in property <bool> show-count: true;
+    // --item-accent: projects / reference / archive / warn ("" = the accent)
+    in property <string> tone;
+    in property <bool> on;
+    in property <bool> compact;
+    in property <string> tooltip;
+    callback clicked();
+    property <bool> hovered: ta.has-hover;
+    property <color> item-accent: root.tone == "projects" ? Theme.sec-projects
+        : root.tone == "reference" ? Theme.sec-reference
+        : root.tone == "archive" ? Theme.sec-archive
+        : root.tone == "warn" ? Theme.warn : Theme.accent;
+    property <color> ink: root.on || root.hovered ? Theme.text : Theme.text-secondary;
+    height: root.compact ? 28px : 32px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.text;
+    accessible-action-default => {
+        root.clicked();
+    }
+    // .side-item.on: surface + the xs shadow
+    Rectangle {
+        border-radius: Theme.r-md;
+        background: root.on ? Theme.bg-surface : root.hovered ? Theme.bg-hover : transparent;
+        animate background { duration: Theme.dur-fast; easing: Ease.out; }
+        drop-shadow-offset-y: root.on ? Theme.shadow-xs.a.y : 0;
+        drop-shadow-blur: root.on ? Theme.shadow-xs.a.blur : 0;
+        drop-shadow-color: root.on ? Theme.shadow-xs.a.color : transparent;
+    }
+    // ::before: the 3 px accent bar
+    if root.on: Rectangle {
+        x: 3px;
+        y: 7px;
+        width: 3px;
+        height: parent.height - 14px;
+        border-radius: 1.5px;
+        background: root.item-accent;
+    }
+    HorizontalLayout {
+        padding-left: 13px;
+        padding-right: 9px;
+        spacing: 9px;
+        if !root.is-dot: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: root.icon;
+                size: 15px;
+                tint: root.on ? root.item-accent : root.hovered ? Theme.text-secondary : Theme.text-muted;
+                tint-duration: Theme.dur-fast;
+            }
+        }
+        if root.is-dot: VerticalLayout {
+            alignment: center;
+            Dot {
+                color: root.dot-color;
+                ink: root.ink;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: root.compact ? 12.5px : 13px;
+            font-weight: Theme.medium;
+            color: root.ink;
+            vertical-alignment: center;
+            overflow: elide;
+            animate color { duration: Theme.dur-fast; easing: Ease.out; }
+        }
+        // .count: margin-left auto, padding 1px 6px, pill, 11px / 500 (600 when on / warn)
+        if root.show-count: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: count-text.preferred-width + 12px;
+                height: 11px * 1.45 + 2px;
+                border-radius: self.height / 2;
+                background: root.tone == "warn" ? Theme.warn-soft : root.on ? Theme.bg-sunken : transparent;
+                animate background { duration: Theme.dur-fast; }
+                count-text := Text {
+                    text: root.count;
+                    font-size: 11px;
+                    font-weight: root.on || root.tone == "warn" ? 600 : Theme.medium;
+                    color: root.tone == "warn" ? Theme.warn : root.on ? Theme.text-secondary : Theme.text-muted;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                    animate color { duration: Theme.dur-fast; }
+                }
+            }
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: fs.has-focus && FocusState.keyboard;
+        radius: Theme.r-md;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+    TipTrigger {
+        text: root.tooltip;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// .side-title: 10.5px / 700 caps, muted; padding 6 9 5 (4 9 3 compact).
+component SideTitle {
+    in property <string> text;
+    in property <bool> compact;
+    // The "+" (New category) button of the Categories title.
+    in property <bool> add;
+    callback add-clicked();
+    property <length> pad-top: root.compact ? 4px : 6px;
+    property <length> pad-bottom: root.compact ? 3px : 5px;
+    property <length> line: root.add ? 22px : 10.5px * 1.45;
+    height: root.pad-top + root.line + root.pad-bottom;
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 9px;
+        padding-top: root.pad-top;
+        padding-bottom: root.pad-bottom;
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            font-size: 10.5px;
+            font-weight: 700;
+            letter-spacing: 0.63px;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+        if root.add: Button {
+            width: 22px;
+            height: 22px;
+            icon: Icons.plus;
+            icon-size: 13px;
+            icon-only: true;
+            kind: ButtonKind.ghost;
+            size: ButtonSize.small;
+            tooltip: "New category";
+            label: "New category";
+            clicked => {
+                root.add-clicked();
+            }
+        }
+    }
+}
+
+// <button className="side-account">: the GitHub account (avatar or mark, login, ok dot).
+component AccountButton {
+    in property <bool> signed-in;
+    in property <string> login;
+    in property <image> avatar;
+    in property <bool> compact;
+    callback clicked();
+    property <bool> hovered: ta.has-hover;
+    height: root.compact ? 29px : 34px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.signed-in ? root.login : "Connect GitHub";
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        border-radius: Theme.r-md;
+        background: root.hovered ? Theme.bg-hover : transparent;
+        animate background { duration: Theme.dur-fast; }
+    }
+    HorizontalLayout {
+        // padding 0 8px inside the 1 px (transparent) border
+        padding-left: 9px;
+        padding-right: 9px;
+        spacing: 8px;
+        if root.signed-in && root.avatar.width > 0: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 20px;
+                height: 20px;
+                Image {
+                    width: 20px;
+                    height: 20px;
+                    source: root.avatar;
+                    image-fit: fill;
+                }
+                // border: 1px solid var(--border-strong), round
+                Rectangle {
+                    border-radius: 10px;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                }
+            }
+        }
+        if !root.signed-in || root.avatar.width == 0: VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.github-mark;
+                size: 16px;
+                tint: root.hovered ? Theme.text : Theme.text-secondary;
+                tint-duration: Theme.dur-fast;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.signed-in ? root.login : "Connect GitHub";
+            font-size: 12.5px;
+            font-weight: Theme.medium;
+            color: root.hovered ? Theme.text : Theme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+            animate color { duration: Theme.dur-fast; }
+        }
+        if root.signed-in: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 6px;
+                height: 6px;
+                border-radius: 3px;
+                background: Theme.ok;
+            }
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: fs.has-focus && FocusState.keyboard;
+        radius: Theme.r-md;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    TipTrigger {
+        text: root.signed-in ? "Signed in to GitHub as " + root.login : "Sign in to GitHub in Settings";
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// Sidebar({ projects, categories, view, setView, account, onAddProject, onAddCategory,
+// onOpenSettings }). `projects` becomes `counts` (Slint can't filter arrays).
+export component Sidebar {
+    in property <ViewCounts> counts;
+    in property <[Category]> categories;
+    in property <ViewRef> view;
+    in property <AccountState> account-state;
+    in property <Account> account;
+    // The avatar, scaled for the sidebar (WorkspaceApi.avatar).
+    in property <image> avatar;
+    // @media (max-height: 640px)
+    in property <bool> compact;
+    // setView(v)
+    callback set-view(ViewRef);
+    callback add-project();
+    callback add-category();
+    // onOpenSettings(tab)
+    callback open-settings(string);
+
+    property <bool> sec-on-projects: root.view.kind == ViewKind.section && root.view.section == Section.projects;
+    property <bool> sec-on-reference: root.view.kind == ViewKind.section && root.view.section == Section.reference;
+    property <bool> sec-on-archive: root.view.kind == ViewKind.section && root.view.section == Section.archive;
+    property <length> group-gap: root.compact ? 8px : 14px;
+    property <length> item-gap: 2px;
+
+    Rectangle {
+        background: Theme.bg-sidebar;
+    }
+    // border-right
+    Rectangle {
+        x: parent.width - 1px;
+        width: 1px;
+        background: Theme.border;
+    }
+    VerticalLayout {
+        x: 0;
+        width: root.width - 1px;
+        // .side-top: padding 10 10 6 (8 10 4)
+        VerticalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            padding-top: root.compact ? 8px : 10px;
+            padding-bottom: root.compact ? 4px : 6px;
+            AddButton {
+                compact: root.compact;
+                clicked => {
+                    root.add-project();
+                }
+            }
+        }
+        // .side-nav: scrolls; padding 6 8 12 (4 8 6), scrollbar-gutter: stable
+        nav := ScrollArea {
+            vertical-stretch: 1;
+            content-height: nav-col.preferred-height;
+            nav-col := VerticalLayout {
+                x: 0;
+                width: nav.inner-width;
+                padding-left: 8px;
+                padding-right: 8px;
+                padding-top: root.compact ? 4px : 6px;
+                padding-bottom: root.compact ? 6px : 12px;
+                alignment: start;
+                // ---- Sections ----
+                SideTitle {
+                    text: "SECTIONS";
+                    compact: root.compact;
+                }
+                SideItem {
+                    icon: Icons.briefcase;
+                    text: "Projects";
+                    tone: "projects";
+                    count: root.counts.projects;
+                    on: root.sec-on-projects;
+                    compact: root.compact;
+                    clicked => {
+                        root.set-view({ kind: ViewKind.section, section: Section.projects, category: "" });
+                    }
+                }
+                Rectangle {
+                    height: root.item-gap;
+                }
+                SideItem {
+                    icon: Icons.book-open;
+                    text: "Reference";
+                    tone: "reference";
+                    count: root.counts.reference;
+                    on: root.sec-on-reference;
+                    compact: root.compact;
+                    clicked => {
+                        root.set-view({ kind: ViewKind.section, section: Section.reference, category: "" });
+                    }
+                }
+                Rectangle {
+                    height: root.item-gap;
+                }
+                SideItem {
+                    icon: Icons.archive;
+                    text: "Archive";
+                    tone: "archive";
+                    count: root.counts.archive;
+                    on: root.sec-on-archive;
+                    compact: root.compact;
+                    clicked => {
+                        root.set-view({ kind: ViewKind.section, section: Section.archive, category: "" });
+                    }
+                }
+                Rectangle {
+                    height: root.item-gap;
+                }
+                SideItem {
+                    icon: Icons.layers;
+                    text: "All active";
+                    count: root.counts.all;
+                    on: root.view.kind == ViewKind.all;
+                    compact: root.compact;
+                    clicked => {
+                        root.set-view({ kind: ViewKind.all, section: Section.projects, category: "" });
+                    }
+                }
+                // the group's margin-bottom (14 / 8); the last item's 2 px collapses into it
+                Rectangle {
+                    height: root.group-gap;
+                }
+                // ---- Categories ----
+                SideTitle {
+                    text: "CATEGORIES";
+                    compact: root.compact;
+                    add: true;
+                    add-clicked => {
+                        root.add-category();
+                    }
+                }
+                // .side-empty: padding 6 9, 11.5px / 1.5, muted
+                if root.categories.length == 0: VerticalLayout {
+                    padding-left: 9px;
+                    padding-right: 9px;
+                    padding-top: 6px + 11.5px * Theme.half-leading-150;
+                    padding-bottom: 6px + 11.5px * Theme.half-leading-150;
+                    Text {
+                        text: "Tags you can put on projects, like \"Bots\" or \"Academic\".";
+                        font-size: 11.5px;
+                        color: Theme.text-muted;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.lh-150;
+                    }
+                }
+                for c[i] in root.categories: VerticalLayout {
+                    padding-bottom: root.item-gap;
+                    SideItem {
+                        is-dot: true;
+                        dot-color: c.color;
+                        text: c.name;
+                        count: root.counts.categories[i];
+                        on: root.view.kind == ViewKind.category && root.view.category == c.id;
+                        compact: root.compact;
+                        clicked => {
+                            root.set-view({ kind: ViewKind.category, section: Section.projects, category: c.id });
+                        }
+                    }
+                }
+                // ---- Needs setup ----
+                if root.counts.unmanaged > 0: VerticalLayout {
+                    // margins collapse: the last category's 2 px is part of the 14 / 8
+                    padding-top: root.categories.length > 0 ? root.group-gap - root.item-gap : root.group-gap;
+                    SideTitle {
+                        text: "NEEDS SETUP";
+                        compact: root.compact;
+                    }
+                    SideItem {
+                        icon: Icons.folder-search;
+                        text: "Not managed yet";
+                        tone: "warn";
+                        count: root.counts.unmanaged;
+                        on: root.view.kind == ViewKind.unmanaged;
+                        compact: root.compact;
+                        clicked => {
+                            root.set-view({ kind: ViewKind.unmanaged, section: Section.projects, category: "" });
+                        }
+                    }
+                    Rectangle {
+                        height: root.item-gap;
+                    }
+                }
+            }
+        }
+        // .side-foot: border-top, padding 8 (6 8), column gap 3
+        Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        VerticalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            padding-top: root.compact ? 6px : 8px;
+            padding-bottom: root.compact ? 6px : 8px;
+            spacing: 3px;
+            // account !== undefined
+            if root.account-state != AccountState.loading: AccountButton {
+                signed-in: root.account-state == AccountState.signed-in;
+                login: root.account.login;
+                avatar: root.avatar;
+                compact: root.compact;
+                clicked => {
+                    root.open-settings("github");
+                }
+            }
+            // (.side-item's margin-bottom: 2px)
+            VerticalLayout {
+                padding-bottom: 2px;
+                SideItem {
+                    icon: Icons.settings;
+                    text: "Settings";
+                    show-count: false;
+                    compact: root.compact;
+                    tooltip: "Settings";
+                    clicked => {
+                        root.open-settings("github");
+                    }
+                }
+            }
+        }
+    }
+}

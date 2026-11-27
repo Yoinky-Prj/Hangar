@@ -1,0 +1,159 @@
+// Interface of the "settings" area: SettingsDialog.tsx (tabs GitHub, Categories,
+// Environment, Workspace, About; AboutTab lives in Update.tsx). Rust side:
+// src/areas/settings.rs. Opened with App.open-settings(tab).
+import { DeviceCode, TokenInfo } from "../../api/types.slint";
+import { Rect } from "../../kit/kit.slint";
+
+// One category row of the Categories tab: ws.config.categories[i] plus how many projects use
+// it (React counts `projects` while rendering; Slint can't filter arrays, so Rust keeps it).
+// Rust updates the list in place, so a row keeps its unsaved edits while others change.
+export struct CategoryRow {
+    id: string,
+    name: string,
+    // "#rrggbb" as stored
+    hex: string,
+    usage: int,
+}
+
+// What the colour picker shows (Rust: src/areas/settings/color.rs).
+export struct ColorPickerView {
+    open: bool,
+    // the swatch it belongs to (kept after it closes)
+    key: string,
+    // that swatch's box, window coordinates
+    anchor: Rect,
+    // the value, "#rrggbb" (setValue: the owner's onChange)
+    hex: string,
+    selected: color,
+    // the colour well: its hue (hsl(h, 100%, 50%)), the ring's pixel (0..231, 0..137), the
+    // colour under it
+    well-hue: color,
+    well-x: int,
+    well-y: int,
+    well-color: color,
+    // the hue slider's ring: pixel 0..129 and its colour
+    hue-x: int,
+    hue-color: color,
+    // ColorFormat: 0 HEX, 1 RGB, 2 HSL
+    format: int,
+    // the shown format's fields (HEX uses f0)
+    f0: string,
+    f1: string,
+    f2: string,
+    // the eyedropper is picking
+    eyedropping: bool,
+    // bumped on every change; `refocus` when the swatch should take focus back
+    seq: int,
+    refocus: int,
+}
+
+// One word of a hint with inline markup (`.mono` spans and <b>), for RichHint: a word is one
+// to three runs written without a space between them ("`http://localhost`)." is two).
+export struct RichRun {
+    text: string,
+    mono: bool,
+    bold: bool,
+}
+
+export struct RichWord {
+    runs: [RichRun],
+    // a run is mono (its line box grows as CSS's mixed-font lines do)
+    has-mono: bool,
+    // a space follows (not after a hyphen's break or the last word)
+    space-after: bool,
+}
+
+// SettingsDialog({ initialTab, ws, projects, settings, setSettings, env, account,
+// accountError, setAccount, onConfig, onRemove, onClose }): everything but the tab and the
+// tabs' own state is App state; the setters are callbacks here.
+export global SettingsApi {
+    in-out property <bool> open;
+    // SettingsTab: "github" | "categories" | "environment" | "workspace" | "about"
+    in-out property <string> tab: "github";
+    // The tab changed (leaving GitHub unmounts GitHubTab: its polling stops).
+    callback tab-changed();
+
+    // ---- GitHub tab (GitHubTab's state: busy, device, token, clientId) ----
+    in-out property <bool> busy;
+    in-out property <bool> has-device;
+    in-out property <DeviceCode> device;
+    // device.verificationUri.replace("https://", ""), for "Open github.com/login/device"
+    in-out property <string> device-label;
+    in-out property <string> token-input;
+    in-out property <string> client-id-input;
+    // The tab mounted (useState initial values): resets the inputs and stops any polling.
+    callback github-shown();
+    callback start-device();
+    // stopPolling()
+    callback cancel-device();
+    callback open-verification();
+    callback copy-code();
+    callback sign-in-token(string);
+    callback sign-out();
+    // <TokenLine token />
+    pure callback token-line(TokenInfo) -> string;
+
+    // ---- Categories tab (onConfig) ----
+    in-out property <[CategoryRow]> categories;
+    // colors as "#rrggbb"; add-category returns whether it worked (the field then clears)
+    callback add-category(string, string) -> bool;
+    callback update-category(string, string, string);
+    callback delete-category(string);
+    // <input type="color">'s popover (Chromium's colour picker, color-picker.slint); Rust keeps
+    // its model (color.rs). Open it for `key` (a category id, or "new") at the swatch's colour
+    // and window box; the owner follows picker.hex while picker.key is its key.
+    in-out property <ColorPickerView> picker;
+    callback picker-open(string, string, Rect);
+    // Close it (Enter, a second click on the swatch); `refocus` hands focus back to the swatch.
+    callback picker-close(bool);
+    // Overlay.popover-outside changed to this value (a press outside it and its swatch).
+    callback picker-outside(int);
+    // Esc: undo the changes made since it opened, or close it when there are none.
+    callback picker-escape();
+    // A press or drag in the colour well (pixel x, y) or on the hue slider (pixel x).
+    callback picker-well(int, int);
+    callback picker-hue(int);
+    // Arrow keys on a focused ring (well or hue): 1 left, 2 right, 3 up, 4 down; Ctrl moves 20.
+    callback picker-move(bool, int, bool);
+    // Typing in field 0..2 of the shown format: returns the text the field shows.
+    callback picker-field(int, string) -> string;
+    callback picker-field-blur(int);
+    // The format toggler: +1 next (RGB > HSL > HEX), -1 previous.
+    callback picker-format(int);
+    callback picker-eyedropper();
+    // App.projects or App.ws changed while the dialog is open: recount / refresh the rows.
+    callback projects-changed();
+    callback ws-changed();
+
+    // ---- Workspace tab ----
+    // fmtDate(ws.config.createdAt)
+    pure callback fmt-date(string) -> string;
+    // onRemove(): forget this workspace and go back to the start screen. False when it
+    // didn't happen (a job is running, or forgetting failed: a toast says why).
+    callback remove-workspace() -> bool;
+
+    // A clicked button is about to disappear (Save, Delete / Keep, Remove…, Cancel, Sign in,
+    // Sign out...): focus goes back to the dialog, as it falls back to the document in React,
+    // so Esc still closes it.
+    in-out property <int> refocus-dialog;
+
+    // ---- helpers ----
+    pure callback trim(string) -> string;
+    pure callback parse-color(string) -> color;
+    // A hint with inline markup: `mono` and **bold**, split into words.
+    pure callback rich(string) -> [RichWord];
+
+    // ---- About tab (Update.tsx AboutTab) ----
+    in-out property <bool> checking;
+    in-out property <bool> up-to-date;
+    in-out property <string> about-error;
+    // whose notes the changelog shows while an update waits: "new" | "installed"
+    in-out property <string> notes-shown: "new";
+    callback check-for-update();
+    callback open-releases();
+    // The "Made with Slint" attribution (AboutSlint). Off until the licence is settled: the
+    // royalty-free licence needs either this in About or a badge on a public page.
+    in-out property <bool> show-about-slint: false;
+
+    callback close();
+}

@@ -1,0 +1,150 @@
+// Update.tsx MarkdownNotes: GitHub release notes (headings, bullets, **bold**, `code`) in the
+// .update-notes / .release-notes box (workspace.css .md-notes). Rust parses the text into
+// blocks of words (StartUtil.parse-notes, with the CSS margins already collapsed); words wrap
+// like inline text: a FlexboxLayout row per block, a space's width apart.
+import { Theme, ScrollArea } from "../../kit/kit.slint";
+import { StartUtil, NoteBlock, NoteWord, NoteSpan } from "api.slint";
+
+// One span of a word, in a 19.375 px line box (12.5px x 1.55). Its width is measured at ten
+// times the size (Slint rounds a Text's width up to a whole pixel, which adds up over a line
+// of words); the text itself is drawn at its real size.
+component Span {
+    in property <NoteSpan> span;
+    in property <bool> heading;
+    in property <length> line: 12.5px * 1.55;
+    // Cascadia Mono 11.5px: content area 1.162 em, ascent 0.928 em. Its baseline sits on the
+    // paragraph's (Segoe UI Variable 12.5px: half-leading + ascent).
+    property <length> base: (root.line - 12.5px * 1.33) / 2 + 12.5px * 1.079;
+    property <length> code-top: root.base - 11.5px * 0.928;
+    property <int> weight: root.span.bold ? (root.heading ? 900 : 700) : (root.heading ? 700 : 400);
+    height: root.line;
+    // `code`: + padding 5 and border 1 each side
+    width: probe.preferred-width / 10 + (root.span.code ? 12px : 0);
+    probe := Text {
+        visible: false;
+        text: root.span.text;
+        font-family: root.span.code ? Theme.mono : Theme.font-sans;
+        font-size: root.span.code ? 115px : 125px;
+        font-weight: root.span.code ? 400 : root.weight;
+    }
+    // `code`: padding 1px 5px, 1 px subtle border, radius 4, elevated fill
+    if root.span.code: Rectangle {
+        y: root.code-top - 2px;
+        height: 11.5px * 1.162 + 4px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: Theme.border-subtle;
+        background: Theme.bg-elevated;
+    }
+    if root.span.code: Text {
+        x: 6px;
+        y: root.code-top;
+        width: root.width;
+        text: root.span.text;
+        font-family: Theme.mono;
+        font-size: 11.5px;
+        color: Theme.text;
+        vertical-alignment: top;
+    }
+    if !root.span.code: Text {
+        x: 0;
+        width: root.width + 2px;
+        height: root.line;
+        text: root.span.text;
+        font-size: 12.5px;
+        font-weight: root.weight;
+        color: Theme.text;
+        vertical-alignment: center;
+    }
+}
+
+export component MarkdownNotes {
+    in property <string> text;
+    // .update-notes: 240 px; .release-notes: 220 px (175 px in short windows)
+    in property <length> box-max: 240px;
+    // .release-notes uses the subtle border
+    in property <color> border-color: Theme.border;
+    property <[NoteBlock]> blocks: StartUtil.parse-notes(root.text);
+    property <length> line: 12.5px * 1.55;
+    property <length> content-h: body.preferred-height + 24px;
+    // overflow-y: auto: the scrollbar (8 px) appears once the content is taller than the box.
+    // Set from a change handler, not a binding: the wrapped height depends on the width, which
+    // depends on the scrollbar (as in Chrome, a box that overflows keeps its scrollbar).
+    property <bool> overflow;
+    changed content-h => {
+        root.overflow = root.content-h + 2px > root.box-max;
+    }
+    init => {
+        root.overflow = root.content-h + 2px > root.box-max;
+    }
+    // a space in the paragraph font (the gap between words), measured at ten times the size
+    property <length> space: (m-ab.preferred-width - m-aa.preferred-width) / 10;
+    vertical-stretch: 0;
+    preferred-height: min(root.box-max, root.content-h + 2px);
+    min-height: self.preferred-height;
+    m-ab := Text {
+        visible: false;
+        text: "a b";
+        font-size: 125px;
+    }
+    m-aa := Text {
+        visible: false;
+        text: "ab";
+        font-size: 125px;
+    }
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: root.border-color;
+        background: Theme.bg-sunken;
+    }
+    scroll := ScrollArea {
+        x: 1px;
+        y: 1px;
+        width: root.width - 2px;
+        height: root.height - 2px;
+        content-height: root.content-h;
+        // padding 12px 14px; the scrollbar (only when it scrolls) takes 8 px inside the border
+        body := VerticalLayout {
+            x: 14px;
+            y: 12px;
+            width: scroll.width - 28px - (root.overflow ? 8px : 0);
+            // (not the scroll content's height: the layout would spread the extra over the blocks)
+            height: self.preferred-height;
+            alignment: start;
+            for b[i] in root.blocks: Rectangle {
+                property <length> indent: b.kind == "li" ? 18px : 0;
+                property <length> tail: i == root.blocks.length - 1 ? b.gap-after : 0;
+                preferred-height: b.gap-before + flow.preferred-height + self.tail;
+                min-height: self.preferred-height;
+                // the block's words, wrapping at its own width; lines packed at the top
+                flow := FlexboxLayout {
+                    x: parent.indent;
+                    y: b.gap-before;
+                    width: body.width - parent.indent;
+                    height: self.preferred-height;
+                    spacing-horizontal: root.space;
+                    spacing-vertical: 0;
+                    cross-axis-line-alignment: start;
+                    cross-axis-alignment: start;
+                    for w in b.words: HorizontalLayout {
+                        for s in w.spans: Span {
+                            span: s;
+                            heading: b.kind == "h4";
+                        }
+                    }
+                }
+                // list-style: disc, outside: Chrome draws a 4 px disc, 15 px left of the text,
+                // on the first line's middle
+                if b.kind == "li": Rectangle {
+                    x: 3px;
+                    y: b.gap-before + (root.line - 4px) / 2 + 1.5px;
+                    width: 4px;
+                    height: 4px;
+                    border-radius: 2px;
+                    background: Theme.text;
+                }
+            }
+        }
+    }
+}
