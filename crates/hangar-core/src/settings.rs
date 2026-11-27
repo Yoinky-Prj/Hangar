@@ -1,11 +1,11 @@
-//! App-level settings (not tied to a workspace), stored in the OS config dir.
+//! App-level settings (not tied to a workspace), stored in the OS config dir
+//! (`Paths::settings_file`: `%APPDATA%\io.hangar.desktop\settings.json`).
 
-use crate::error::{msg, AppResult};
+use crate::error::AppResult;
 use crate::meta::write_json_atomic;
+use crate::paths::Paths;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::path::PathBuf;
-use tauri::{AppHandle, Manager};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -27,54 +27,52 @@ pub fn same_path(a: &str, b: &str) -> bool {
     n(a) == n(b)
 }
 
-fn path(app: &AppHandle) -> AppResult<PathBuf> {
-    app.path().app_config_dir().map(|d| d.join("settings.json")).map_err(|e| msg(format!("No config folder: {e}")))
-}
-
-pub fn load(app: &AppHandle) -> Settings {
-    path(app)
+pub fn load(paths: &Paths) -> Settings {
+    paths
+        .settings_file()
         .ok()
         .and_then(|p| fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default()
 }
 
-pub fn save(app: &AppHandle, s: &Settings) -> AppResult<()> {
-    write_json_atomic(&path(app)?, s)?;
+/// Writes the settings and rewrites the jump list from them.
+pub fn save(paths: &Paths, s: &Settings) -> AppResult<()> {
+    write_json_atomic(&paths.settings_file()?, s)?;
     crate::jumplist::refresh(s.workspaces.clone());
     Ok(())
 }
 
 /// Add a workspace to the list (at the end, so the list doesn't reshuffle
 /// every time you switch) and make it the one opened at startup.
-pub fn remember_workspace(app: &AppHandle, ws: &str) -> AppResult<Settings> {
-    let mut s = load(app);
+pub fn remember_workspace(paths: &Paths, ws: &str) -> AppResult<Settings> {
+    let mut s = load(paths);
     if !s.workspaces.iter().any(|p| same_path(p, ws)) {
         s.workspaces.push(ws.to_string());
     }
     s.last_workspace = Some(ws.to_string());
-    save(app, &s)?;
+    save(paths, &s)?;
     Ok(s)
 }
 
 /// What a plain start reopens: the workspace the last closed window showed,
 /// or the start screen (None).
-pub fn set_last_workspace(app: &AppHandle, ws: Option<&str>) -> AppResult<()> {
-    let mut s = load(app);
+pub fn set_last_workspace(paths: &Paths, ws: Option<&str>) -> AppResult<()> {
+    let mut s = load(paths);
     if s.last_workspace.as_deref() == ws {
         return Ok(());
     }
     s.last_workspace = ws.map(str::to_string);
-    save(app, &s)
+    save(paths, &s)
 }
 
-pub fn forget_workspace(app: &AppHandle, ws: &str) -> AppResult<Settings> {
-    let mut s = load(app);
+pub fn forget_workspace(paths: &Paths, ws: &str) -> AppResult<Settings> {
+    let mut s = load(paths);
     s.workspaces.retain(|p| !same_path(p, ws));
     if s.last_workspace.as_deref().is_some_and(|l| same_path(l, ws)) {
         s.last_workspace = None;
     }
-    save(app, &s)?;
+    save(paths, &s)?;
     Ok(s)
 }
 
@@ -97,10 +95,10 @@ mod tests {
     }
 }
 
-pub fn set_client_id(app: &AppHandle, id: &str) -> AppResult<Settings> {
-    let mut s = load(app);
+pub fn set_client_id(paths: &Paths, id: &str) -> AppResult<Settings> {
+    let mut s = load(paths);
     let id = id.trim();
     s.github_client_id = if id.is_empty() { None } else { Some(id.to_string()) };
-    save(app, &s)?;
+    save(paths, &s)?;
     Ok(s)
 }

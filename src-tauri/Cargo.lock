@@ -1546,20 +1546,29 @@ dependencies = [
 name = "hangar"
 version = "0.1.0"
 dependencies = [
- "base64 0.23.1",
- "chrono",
- "git2",
- "keyring",
- "reqwest",
- "semver",
- "serde",
- "serde_json",
+ "hangar-core",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-single-instance",
- "tempfile",
+ "windows",
+]
+
+[[package]]
+name = "hangar-core"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "dirs",
+ "git2",
+ "keyring",
+ "open",
+ "reqwest",
+ "semver",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "uuid",

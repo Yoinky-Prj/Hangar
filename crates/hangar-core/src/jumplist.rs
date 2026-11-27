@@ -22,17 +22,16 @@ pub fn init_process() {
 }
 
 /// Gives a window Hangar's app ID and what pinning or the jump list's app
-/// entry should use: name, icon and command. Call on the main thread before
-/// the window is shown.
-pub fn tag_window(w: &tauri::WebviewWindow) {
+/// entry should use: name, icon and command. `hwnd` is the window's Win32
+/// handle (Tauri: `WebviewWindow::hwnd()`; winit/Slint: `Win32WindowHandle::hwnd`).
+/// Call on the main thread before the window is shown.
+pub fn tag_window(hwnd: isize) {
     #[cfg(windows)]
-    if let Ok(hwnd) = w.hwnd() {
-        if let Err(e) = unsafe { imp::tag(hwnd) } {
-            eprintln!("Couldn't set the window's taskbar identity: {e}");
-        }
+    if let Err(e) = unsafe { imp::tag(windows::Win32::Foundation::HWND(hwnd as *mut core::ffi::c_void)) } {
+        eprintln!("Couldn't set the window's taskbar identity: {e}");
     }
     #[cfg(not(windows))]
-    let _ = w;
+    let _ = hwnd;
 }
 
 /// Windows keeps the shortcuts that carry Hangar's app ID (the one it made for

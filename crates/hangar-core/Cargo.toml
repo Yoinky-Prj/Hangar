@@ -1,0 +1,48 @@
+[package]
+name = "hangar-core"
+version = "0.1.0"
+description = "Hangar's backend: workspaces, git, GitHub, settings and updates, with no UI toolkit"
+authors = ["Yoinky3000"]
+edition = "2024"
+publish = false
+
+[lib]
+name = "hangar_core"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+git2 = { version = "0.21.0", default-features = false, features = ["https", "vendored-libgit2"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "form", "native-tls", "charset", "http2", "system-proxy"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+chrono = { version = "0.4.45", features = ["serde"] }
+walkdir = "2.5.1"
+which = "8.0.6"
+thiserror = "2.0.21"
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
+tokio = { version = "1", features = ["sync", "rt"] }
+base64 = "0.23.1"
+semver = "1"
+# The same crate Tauri uses for its app folders, so `Paths` resolves to the same place.
+dirs = "7"
+# What tauri-plugin-opener uses to open a link in the default browser.
+open = "5"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+  "Win32_Foundation",
+  "Win32_Storage_EnhancedStorage",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging",
+  "Win32_System_Variant",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_Shell_PropertiesSystem",
+] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+tokio = { version = "1", features = ["rt", "net", "time"] }

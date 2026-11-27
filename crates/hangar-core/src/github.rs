@@ -17,7 +17,9 @@ use reqwest::{Client, RequestBuilder};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
-pub const SERVICE: &str = "io.hangar.desktop";
+/// The credential-store service of the installed app (`Paths::standard`).
+/// Every token function takes the service from `Paths::credential_service`.
+pub const SERVICE: &str = crate::paths::IDENTIFIER;
 const ACCOUNT: &str = "github-token";
 const API: &str = "https://api.github.com";
 const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
@@ -87,25 +89,25 @@ impl StoredToken {
     }
 }
 
-fn entry() -> AppResult<keyring::Entry> {
-    Ok(keyring::Entry::new(SERVICE, ACCOUNT)?)
+fn entry(service: &str) -> AppResult<keyring::Entry> {
+    Ok(keyring::Entry::new(service, ACCOUNT)?)
 }
 
-fn load_stored() -> AppResult<Option<StoredToken>> {
-    match entry()?.get_password() {
+fn load_stored(service: &str) -> AppResult<Option<StoredToken>> {
+    match entry(service)?.get_password() {
         Ok(raw) => Ok(Some(StoredToken::parse(&raw))),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(e.into()),
     }
 }
 
-fn save_stored(t: &StoredToken) -> AppResult<()> {
-    entry()?.set_password(&serde_json::to_string(t)?)?;
+fn save_stored(service: &str, t: &StoredToken) -> AppResult<()> {
+    entry(service)?.set_password(&serde_json::to_string(t)?)?;
     Ok(())
 }
 
-pub fn clear_token() -> AppResult<()> {
-    match entry()?.delete_credential() {
+pub fn clear_token(service: &str) -> AppResult<()> {
+    match entry(service)?.delete_credential() {
         Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
         Err(e) => Err(e.into()),
     }
@@ -144,24 +146,24 @@ async fn renew(client: &Client, st: &StoredToken) -> Result<StoredToken, RenewEr
 ///
 /// The lock makes sure only one renewal runs at a time: a refresh token works
 /// once, so two parallel renewals would sign the user out.
-pub async fn valid_token(client: &Client, lock: &Mutex<()>) -> AppResult<Option<StoredToken>> {
+pub async fn valid_token(client: &Client, lock: &Mutex<()>, service: &str) -> AppResult<Option<StoredToken>> {
     let _guard = lock.lock().await;
-    let Some(st) = load_stored()? else { return Ok(None) };
+    let Some(st) = load_stored(service)? else { return Ok(None) };
     let now = Utc::now();
     if !st.needs_renewal(now) {
         return Ok(Some(st));
     }
     if !st.can_renew(now) {
-        clear_token()?;
+        clear_token(service)?;
         return Err(msg(SIGNED_OUT));
     }
     match renew(client, &st).await {
         Ok(next) => {
-            save_stored(&next)?;
+            save_stored(service, &next)?;
             Ok(Some(next))
         }
         Err(RenewError::Rejected) => {
-            clear_token()?;
+            clear_token(service)?;
             Err(msg(SIGNED_OUT))
         }
         Err(RenewError::Other(e)) => Err(e),
@@ -463,7 +465,8 @@ pub async fn start_device(client: &Client, client_id: &str) -> AppResult<DeviceC
     Ok(serde_json::from_value(v)?)
 }
 
-pub async fn poll_device(client: &Client, client_id: &str, device_code: &str) -> AppResult<PollResult> {
+/// Asks whether the user finished device sign-in; on success the token is stored.
+pub async fn poll_device(client: &Client, service: &str, client_id: &str, device_code: &str) -> AppResult<PollResult> {
     let v: serde_json::Value = client
         .post(TOKEN_URL)
         .header("Accept", "application/json")
@@ -478,7 +481,7 @@ pub async fn poll_device(client: &Client, client_id: &str, device_code: &str) ->
         .await?;
     if let Some(st) = StoredToken::from_response(&v, Some(client_id), Utc::now()) {
         let acct = account(client, &st).await?;
-        save_stored(&st)?;
+        save_stored(service, &st)?;
         return Ok(PollResult::Done { account: acct });
     }
     match v.get("error").and_then(|e| e.as_str()) {
@@ -493,7 +496,7 @@ pub async fn poll_device(client: &Client, client_id: &str, device_code: &str) ->
 }
 
 /// Sign in with a personal access token pasted by the user.
-pub async fn sign_in_with_token(client: &Client, token: &str) -> AppResult<Account> {
+pub async fn sign_in_with_token(client: &Client, service: &str, token: &str) -> AppResult<Account> {
     let t = token.trim();
     if t.is_empty() {
         return Err(msg("Paste a token first."));
@@ -506,7 +509,7 @@ pub async fn sign_in_with_token(client: &Client, token: &str) -> AppResult<Accou
             e
         }
     })?;
-    save_stored(&st)?;
+    save_stored(service, &st)?;
     Ok(a)
 }
 
@@ -588,10 +591,11 @@ mod tests {
     #[ignore]
     fn searches_repos_and_lists_branches_on_github() {
         let c = client();
-        let found = tauri::async_runtime::block_on(search_repos(&c, None, "tauri")).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let found = rt.block_on(search_repos(&c, None, "tauri")).unwrap();
         let names: Vec<&str> = found.iter().map(|r| r.full_name.as_str()).collect();
         assert_eq!(names.first(), Some(&"tauri-apps/tauri"), "{names:?}");
-        let branches = tauri::async_runtime::block_on(list_branches(&c, None, "octocat", "Hello-World")).unwrap();
+        let branches = rt.block_on(list_branches(&c, None, "octocat", "Hello-World")).unwrap();
         assert!(branches.iter().any(|b| b == "master"), "{branches:?}");
     }
 

@@ -10,15 +10,19 @@
 //!
 //! There's no signature check: the installer is trusted because it is the one
 //! attached to this repository's latest GitHub release, fetched over HTTPS.
+//!
+//! The app owns one [`Updater`] (inside [`crate::Hangar`]): it calls
+//! [`finish_update`] first thing at startup, starts [`Updater::watch`] once,
+//! and exits the process when [`crate::Hangar::install_update`] succeeds.
 
 use crate::error::{msg, AppResult};
+use crate::events::{Event, EventSink};
 use serde::{Deserialize, Serialize};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 /// `latest.json` of the latest published release; drafts and pre-releases
 /// never count. A test build can point this at a local server.
@@ -50,49 +54,43 @@ struct Latest {
     size: u64,
 }
 
-#[derive(Serialize, Clone, PartialEq)]
+#[derive(Serialize, Clone, PartialEq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
-    version: String,
-    notes: Option<String>,
-    date: Option<String>,
+    pub version: String,
+    /// The release's notes (Markdown as written on GitHub).
+    pub notes: Option<String>,
+    pub date: Option<String>,
 }
 
 #[derive(Clone)]
-struct Pending {
+pub(crate) struct Pending {
     info: UpdateInfo,
     url: String,
     size: u64,
 }
 
-pub struct Updates {
+/// The update checker's state: the running version and the newer release
+/// found last, if any.
+pub struct Updater {
     http: reqwest::Client,
+    /// The running version (the Tauri app's `package_info().version`, which
+    /// the release workflow sets from the tag).
+    current: String,
     pending: Mutex<Option<Pending>>,
     /// Wakes the checker before its timer runs out.
     wake: Mutex<Option<mpsc::Sender<()>>>,
 }
 
-impl Default for Updates {
-    fn default() -> Self {
-        Updates { http: crate::github::client(), pending: Mutex::new(None), wake: Mutex::new(None) }
-    }
-}
-
-impl Updates {
-    fn pending(&self) -> MutexGuard<'_, Option<Pending>> {
-        self.pending.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
-    current: String,
-    current_notes: Option<String>,
-    current_date: Option<String>,
+    pub current: String,
+    pub current_notes: Option<String>,
+    pub current_date: Option<String>,
     /// Installed with the installer, so it can update itself.
-    installed: bool,
-    available: Option<UpdateInfo>,
+    pub installed: bool,
+    pub available: Option<UpdateInfo>,
 }
 
 /// The installer puts uninstall.exe next to hangar.exe; the standalone exe
@@ -124,154 +122,161 @@ fn newer(latest: &Latest, current: &str) -> Option<Pending> {
     })
 }
 
-async fn check(app: &AppHandle) -> AppResult<Option<UpdateInfo>> {
-    let updates = app.state::<Updates>();
-    let res = updates.http.get(LATEST).send().await?;
-    // No release yet, or the newest one is still building (its files come
-    // some minutes after it's published): nothing to update to.
-    let found = if res.status() == reqwest::StatusCode::NOT_FOUND {
-        None
-    } else {
-        let latest: Latest = res.error_for_status()?.json().await?;
-        newer(&latest, &app.package_info().version.to_string())
-    };
-    let info = found.as_ref().map(|p| p.info.clone());
-    *updates.pending() = found;
-    Ok(info)
-}
-
-/// Checks now, then every hour (or sooner after a failure, or when woken by
-/// `check_now`); every window hears about a new version.
-pub fn watch(app: &AppHandle) {
-    if !installed() {
-        return;
-    }
-    // The installer of the update that just ran.
-    let _ = std::fs::remove_dir_all(download_dir());
-    let (wake, woken) = mpsc::channel();
-    *app.state::<Updates>().wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake);
-    let app = app.clone();
-    std::thread::spawn(move || {
-        let mut told: Option<UpdateInfo> = None;
-        loop {
-            let wait = match tauri::async_runtime::block_on(check(&app)) {
-                Ok(found) => {
-                    if let Some(found) = found {
-                        if told.as_ref() != Some(&found) {
-                            let _ = app.emit("update-available", &found);
-                            told = Some(found);
-                        }
-                    }
-                    RECHECK
-                }
-                Err(e) => {
-                    eprintln!("{e}");
-                    RETRY
-                }
-            };
-            match woken.recv_timeout(wait) {
-                Ok(()) | Err(RecvTimeoutError::Timeout) => while woken.try_recv().is_ok() {},
-                Err(RecvTimeoutError::Disconnected) => break,
-            }
+impl Updater {
+    pub fn new(current_version: impl Into<String>) -> Self {
+        Updater {
+            http: crate::github::client(),
+            current: current_version.into(),
+            pending: Mutex::new(None),
+            wake: Mutex::new(None),
         }
-    });
-}
+    }
 
-/// Hangar was started again while it was already running (it keeps one
-/// process for all its windows): check now rather than at the next hour.
-pub fn check_now(app: &AppHandle) {
-    if let Some(wake) = app.state::<Updates>().wake.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-        let _ = wake.send(());
+    fn pending(&self) -> MutexGuard<'_, Option<Pending>> {
+        self.pending.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub(crate) fn pending_update(&self) -> Option<Pending> {
+        self.pending().clone()
+    }
+
+    pub fn current_version(&self) -> &str {
+        &self.current
+    }
+
+    pub fn status(&self) -> UpdateStatus {
+        UpdateStatus {
+            current: self.current.clone(),
+            current_notes: non_empty(NOTES),
+            current_date: non_empty(RELEASED),
+            installed: installed(),
+            available: self.pending().as_ref().map(|p| p.info.clone()),
+        }
+    }
+
+    /// Reads `latest.json` and remembers the release if it's newer.
+    pub async fn check(&self) -> AppResult<Option<UpdateInfo>> {
+        let res = self.http.get(LATEST).send().await?;
+        // No release yet, or the newest one is still building (its files come
+        // some minutes after it's published): nothing to update to.
+        let found = if res.status() == reqwest::StatusCode::NOT_FOUND {
+            None
+        } else {
+            let latest: Latest = res.error_for_status()?.json().await?;
+            newer(&latest, &self.current)
+        };
+        let info = found.as_ref().map(|p| p.info.clone());
+        *self.pending() = found;
+        Ok(info)
+    }
+
+    /// Checks now, then every hour (or sooner after a failure, or when woken by
+    /// `check_now`) on a thread of its own; `events` hears about each new
+    /// version once. Does nothing unless Hangar is installed. `rt` is the tokio
+    /// runtime the checks run on (Tauri: `tauri::async_runtime::handle()`).
+    pub fn watch(self: &Arc<Self>, rt: tokio::runtime::Handle, events: Arc<dyn EventSink>) {
+        if !installed() {
+            return;
+        }
+        // The installer of the update that just ran.
+        let _ = std::fs::remove_dir_all(download_dir());
+        let (wake, woken) = mpsc::channel();
+        *self.wake.lock().unwrap_or_else(|e| e.into_inner()) = Some(wake);
+        let me = self.clone();
+        std::thread::spawn(move || {
+            let mut told: Option<UpdateInfo> = None;
+            loop {
+                let wait = match rt.block_on(me.check()) {
+                    Ok(found) => {
+                        if let Some(found) = found {
+                            if told.as_ref() != Some(&found) {
+                                events.emit(Event::UpdateAvailable(found.clone()));
+                                told = Some(found);
+                            }
+                        }
+                        RECHECK
+                    }
+                    Err(e) => {
+                        eprintln!("{e}");
+                        RETRY
+                    }
+                };
+                match woken.recv_timeout(wait) {
+                    Ok(()) | Err(RecvTimeoutError::Timeout) => while woken.try_recv().is_ok() {},
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            }
+        });
+    }
+
+    /// Hangar was started again while it was already running (it keeps one
+    /// process for all its windows): check now rather than at the next hour.
+    pub fn check_now(&self) {
+        if let Some(wake) = self.wake.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let _ = wake.send(());
+        }
+    }
+
+    /// Downloads the installer (progress goes out as `UpdateProgress`), saving
+    /// it to a fixed name in the temp folder.
+    pub(crate) async fn download(&self, p: &Pending, events: &dyn EventSink) -> AppResult<PathBuf> {
+        let dir = download_dir();
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join("Hangar-setup.exe");
+
+        let mut res = self.http.get(&p.url).send().await?.error_for_status()?;
+        let total = res.content_length().filter(|n| *n > 0).unwrap_or(p.size);
+        let mut out = std::fs::File::create(&path)?;
+        let mut done: u64 = 0;
+        while let Some(chunk) = res.chunk().await? {
+            out.write_all(&chunk)?;
+            done += chunk.len() as u64;
+            events.emit(Event::UpdateProgress { done, total });
+        }
+        out.flush()?;
+        drop(out);
+        if done != p.size {
+            return Err(msg(format!("The download stopped partway ({done} of {} bytes). Try again.", p.size)));
+        }
+        Ok(path)
     }
 }
 
-#[tauri::command]
-pub fn update_status(app: AppHandle) -> UpdateStatus {
-    UpdateStatus {
-        current: app.package_info().version.to_string(),
-        current_notes: non_empty(NOTES),
-        current_date: non_empty(RELEASED),
-        installed: installed(),
-        available: app.state::<Updates>().pending().as_ref().map(|p| p.info.clone()),
-    }
-}
+/// A successful install: the installer runs (or ran) and Hangar must exit at
+/// once, like closing the last window but without letting each window's
+/// close overwrite the workspace remembered for the restart.
+#[must_use = "exit the process now: the update is being installed"]
+#[derive(Debug)]
+pub struct ExitForUpdate;
 
-#[tauri::command]
-pub async fn check_for_update(app: AppHandle) -> AppResult<Option<UpdateInfo>> {
-    if !installed() {
-        return Err(msg("Only the installed Hangar updates itself."));
-    }
-    let found = check(&app).await?;
-    if let Some(f) = &found {
-        let _ = app.emit("update-available", f);
-    }
-    Ok(found)
-}
-
-/// Downloads the installer (progress goes out as `update-progress`), saving
-/// it to a fixed name in the temp folder.
-async fn download(app: &AppHandle, http: &reqwest::Client, p: &Pending) -> AppResult<PathBuf> {
-    let dir = download_dir();
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir)?;
-    let path = dir.join("Hangar-setup.exe");
-
-    let mut res = http.get(&p.url).send().await?.error_for_status()?;
-    let total = res.content_length().filter(|n| *n > 0).unwrap_or(p.size);
-    let mut out = std::fs::File::create(&path)?;
-    let mut done: u64 = 0;
-    while let Some(chunk) = res.chunk().await? {
-        out.write_all(&chunk)?;
-        done += chunk.len() as u64;
-        let _ = app.emit("update-progress", (done, total));
-    }
-    out.flush()?;
-    drop(out);
-    if done != p.size {
-        return Err(msg(format!("The download stopped partway ({done} of {} bytes). Try again.", p.size)));
-    }
-    Ok(path)
-}
-
-/// Downloads the update and installs it while Hangar stays open, so the
-/// update shows in Hangar's own dialog instead of the installer's window:
-/// a running exe can't be overwritten but can be renamed, so this one moves
-/// aside, the installer runs silently, and the new version starts once this
-/// process has exited. `window` is the one that asked; after the restart
-/// Hangar reopens what it showed.
-#[tauri::command]
-pub async fn install_update(app: AppHandle, window: WebviewWindow) -> AppResult<()> {
-    let updates = app.state::<Updates>();
-    let pending = updates.pending().clone().ok_or_else(|| msg("There's no update to install. Check again."))?;
-    if app.state::<crate::commands::AppState>().busy() {
-        return Err(msg("A clone or import is still running in a Hangar window. Let it finish, or cancel it, then update."));
-    }
-    let setup = download(&app, &updates.http, &pending).await?;
-
-    let showing = app.state::<crate::launch::Windows>().showing_in(window.label());
-    let _ = crate::settings::set_last_workspace(&app, showing.as_deref());
-
+/// Installs the downloaded update while Hangar stays open, so the update
+/// shows in Hangar's own dialog instead of the installer's window: a running
+/// exe can't be overwritten but can be renamed, so this one moves aside, the
+/// installer runs silently, and the new version starts once this process has
+/// exited.
+pub(crate) async fn run_installer(setup: &Path, events: &dyn EventSink) -> AppResult<ExitForUpdate> {
     let exe = std::env::current_exe()?;
     let aside = old_exe(&exe);
     let _ = std::fs::remove_file(&aside);
     if std::fs::rename(&exe, &aside).is_err() {
         // Can't move it (no write access to the folder?): let the installer
         // close Hangar and show its own progress window instead.
-        std::process::Command::new(&setup)
+        std::process::Command::new(setup)
             .args(["/P", "/UPDATE", "/R"])
             .spawn()
             .map_err(|e| msg(format!("Couldn't start the installer: {e}")))?;
-        exit(&app);
+        return Ok(ExitForUpdate);
     }
 
-    let _ = app.emit("update-installing", ());
+    events.emit(Event::UpdateInstalling);
     // /S: no window. /UPDATE: keeps the shortcuts as the user chose them.
     // No /R: this process starts the new version itself once the installer
     // is done (the installer can't see the renamed exe, so it leaves this
     // process running); with /R as well, Hangar would start twice.
     let run = {
-        let setup = setup.clone();
-        tauri::async_runtime::spawn_blocking(move || std::process::Command::new(setup).args(["/S", "/UPDATE"]).status()).await
+        let setup = setup.to_path_buf();
+        tokio::task::spawn_blocking(move || std::process::Command::new(setup).args(["/S", "/UPDATE"]).status()).await
     };
     let installed_ok = matches!(run, Ok(Ok(ref status)) if status.success()) && exe.is_file();
     if !installed_ok {
@@ -296,14 +301,9 @@ pub async fn install_update(app: AppHandle, window: WebviewWindow) -> AppResult<
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(next.id());
     }
-    exit(&app);
-}
-
-/// Exits at once, like closing the last window, but without letting each
-/// window's close overwrite the workspace remembered for the restart.
-fn exit(app: &AppHandle) -> ! {
-    app.cleanup_before_exit();
-    std::process::exit(0);
+    #[cfg(not(windows))]
+    let _ = next;
+    Ok(ExitForUpdate)
 }
 
 /// Where the running exe moves during an update.
@@ -384,5 +384,18 @@ mod tests {
         let l: Latest = serde_json::from_str(r#"{"version":"0.2.0","url":"https://example.test/x.exe","size":1}"#).expect("parse");
         let p = newer(&l, "0.1.0").expect("newer");
         assert!(p.info.notes.is_none() && p.info.date.is_none());
+    }
+
+    #[test]
+    fn status_reports_the_running_version() {
+        let u = Updater::new("1.2.3");
+        let s = u.status();
+        assert_eq!(s.current, "1.2.3");
+        assert!(s.available.is_none());
+        assert!(!s.installed, "test builds are never installed");
+        let json = serde_json::to_value(&s).unwrap();
+        for key in ["current", "currentNotes", "currentDate", "installed", "available"] {
+            assert!(json.get(key).is_some(), "{key} in {json}");
+        }
     }
 }

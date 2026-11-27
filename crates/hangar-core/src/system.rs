@@ -182,3 +182,32 @@ pub fn open_in_terminal(path: &Path) -> AppResult<()> {
     Command::new("x-terminal-emulator").current_dir(path).spawn()?;
     Ok(())
 }
+
+/// Hangar only opens web links, never files or other schemes.
+pub fn require_https(url: &str) -> AppResult<()> {
+    if url.starts_with("https://") {
+        Ok(())
+    } else {
+        Err(msg("Only https links can be opened."))
+    }
+}
+
+/// Opens an https link in the default browser, the way tauri-plugin-opener
+/// does (`open::that_detached`).
+pub fn open_url(url: &str) -> AppResult<()> {
+    require_https(url)?;
+    open::that_detached(url).map_err(|e| msg(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_https_links_open() {
+        assert!(require_https("https://github.com/login/device").is_ok());
+        for bad in ["http://example.com", "file:///C:/Windows", r"C:\Windows", "javascript:alert(1)"] {
+            assert_eq!(require_https(bad).unwrap_err().to_string(), "Only https links can be opened.");
+        }
+    }
+}
