@@ -24,8 +24,7 @@ export { WorkspaceApi, BranchesApi } from "areas/workspace/api.slint"; // area: 
 export { AddProjectApi } from "areas/add-project/api.slint"; // area: add-project
 export { SettingsApi } from "areas/settings/api.slint"; // area: settings
 export { PickerApi, SwitcherApi, SetupApi, UpdateApi, AboutApi, CloseGuardApi, StartUtil } from "areas/start/api.slint"; // area: start
-// ---- the gallery (--gallery) ----
-export { GalleryWindow } from "gallery/gallery.slint";
+// The gallery (--gallery) is exported by with-gallery.slint, the root of debug builds.
 
 export component AppWindow inherits Window {
     // launch::window_title(): "<workspace> — Hangar" (taskbar thumbnails, Alt+Tab)
@@ -46,6 +45,26 @@ export component AppWindow inherits Window {
     changed any-dialog => {
         if !self.any-dialog {
             keys.focus();
+        }
+    }
+    // The window's own focus (React's document): shortcuts and Esc work from here.
+    // src/shell/overlay.rs calls it when a press outside, a blur or a resize closes a menu or
+    // popover, before that press is handled. Not while a dialog is open (it keeps the focus).
+    public function focus-window() {
+        if !root.any-dialog {
+            keys.focus();
+        }
+    }
+    // The switcher's search box had the focus: when the popover closes from the keyboard or a
+    // pick (Esc, Enter, a row, its button), the window takes it back so shortcuts keep working.
+    // A press outside it was handled above, before the press (it may have focused a field).
+    property <bool> switcher-open: SwitcherApi.open;
+    property <int> outside-seen: Overlay.popover-outside;
+    changed switcher-open => {
+        if self.switcher-open {
+            self.outside-seen = Overlay.popover-outside;
+        } else if self.outside-seen == Overlay.popover-outside {
+            root.focus-window();
         }
     }
     changed width => {
@@ -73,7 +92,7 @@ export component AppWindow inherits Window {
         // focused element. F5 is always swallowed; with a dialog open nothing happens.
         capture-key-pressed(e) => {
             if e.text == Key.Escape && SwitcherApi.open {
-                SwitcherApi.open = false;
+                SwitcherApi.toggle();
                 return accept;
             }
             let ctrl = e.modifiers.control && !e.modifiers.alt;
@@ -118,34 +137,52 @@ export component AppWindow inherits Window {
         }
 
         // ---- floating layers, in React's z-index order ----
+        // Each is drawn from its instances (`layers`, src/shell/layers.rs): the open one, and
+        // one that has closed and is still animating out (`closing`).
         // .ws-pop (45)
-        if SwitcherApi.open && App.route == Route.workspace: WorkspaceSwitcherPopover {
+        if App.route == Route.workspace: Rectangle {
             width: root.width;
             height: root.height;
-            window-width: root.width;
-            window-height: root.height;
+            for l in SwitcherApi.layers: WorkspaceSwitcherPopover {
+                width: root.width;
+                height: root.height;
+                window-width: root.width;
+                window-height: root.height;
+                closing: l.closing;
+                layer-id: l.id;
+            }
         }
         // modals (50)
-        if SetupApi.open: WorkspaceSetupDialog {
+        for l in SetupApi.layers: WorkspaceSetupDialog {
             area-width: root.width;
             area-height: root.height;
+            closing: l.closing;
+            handover: l.handover;
         }
-        if AddProjectApi.open: AddProjectDialog {
+        for l in AddProjectApi.layers: AddProjectDialog {
             area-width: root.width;
             area-height: root.height;
+            closing: l.closing;
+            handover: l.handover;
         }
-        if SettingsApi.open: SettingsDialog {
+        for l in SettingsApi.layers: SettingsDialog {
             area-width: root.width;
             area-height: root.height;
+            closing: l.closing;
+            handover: l.handover;
         }
         // update dialog (80), close guard (90)
-        if UpdateApi.dialog-open: UpdateDialog {
+        for l in UpdateApi.layers: UpdateDialog {
             area-width: root.width;
             area-height: root.height;
+            closing: l.closing;
+            handover: l.handover;
         }
-        if CloseGuardApi.asking: CloseGuardDialog {
+        for l in CloseGuardApi.layers: CloseGuardDialog {
             area-width: root.width;
             area-height: root.height;
+            closing: l.closing;
+            handover: l.handover;
         }
         // toasts (100), tooltip (120)
         ToastStack {

@@ -2,94 +2,104 @@
 
 The Slint version of Hangar's UI: package `hangar`, binary `hangar.exe`. It replaces the React +
 WebView2 UI in `src/` and the Tauri shell in `src-tauri/`; the backend is `crates/hangar-core`,
-called directly. This crate is the **foundation** (phase 0b): theme, widget kit, window shell,
-backend bridge, gallery, and a stub with its final interface for every screen and dialog.
-Phase 1 fills the stubs, one session per area, each in its own files (see
-[Ownership](#ownership)).
+called directly. Built in phases: the foundation (theme, widget kit, window shell, backend
+bridge), four areas ported in parallel (workspace, add-project, settings, start), then
+integration (phase 2a: second-launch handoff, several windows, packaging hooks, parity pass).
+React and Tauri stay in the repo until the cut-over (phase 2b).
 
 ```powershell
 cd app
-cargo run --release              # the app (debug builds use their own settings, see below)
-cargo run --release -- --gallery # every widget in every state, light and dark side by side
+cargo run                                # debug build: its own settings (io.hangar.desktop.slint-dev)
+cargo run -- --gallery                   # every widget in every state, light and dark (debug builds)
+$env:HANGAR_IDENTIFIER = "io.hangar.desktop.test"; cargo run --release   # release, test identity
 ```
 
+- **Release builds use the real identity** (`io.hangar.desktop`: the installed Hangar's
+  settings, GitHub sign-in, single-instance lock, taskbar ID and jump list) unless
+  `HANGAR_IDENTIFIER` names another; test with a test identifier. Only the real identifier
+  rewrites the jump list (hangar-core `Paths::is_standard`).
+- One process: a second `hangar.exe` hands its arguments to the running copy and exits (the
+  same protocol as `tauri-plugin-single-instance`, so the Tauri and Slint builds recognise
+  each other under one identifier: with the installed Hangar running, a Slint release build on
+  the real identifier just brings Hangar forward).
 - `--gallery=light` / `--gallery=dark` opens one gallery window; its header switches the theme
-  (System / Light / Dark) and Reduce motion.
+  (System / Light / Dark) and Reduce motion. Release builds leave the gallery out (build with
+  `HANGAR_GALLERY=1` to keep it).
 - `--theme light|dark` (or `HANGAR_THEME`) pins the app's colours; by default they follow
   Windows' app mode, live.
-- `HANGAR_RENDERER=femtovg` uses the OpenGL renderer; the default is the software renderer
-  (it keeps the UI attached to the window while resizing).
-- `HANGAR_IDENTIFIER=<id>` picks where settings and the GitHub sign-in live. **Debug builds
-  default to `io.hangar.desktop.slint-dev`**, so development never touches the real settings;
-  release builds use the real ones (`io.hangar.desktop`, the Tauri app's), as the shipped exe
-  must. hangar-core's jump-list refresh uses `io.hangar.desktop.dev` in debug builds and the
-  real app ID in release builds, so test with debug builds (or a release build only on the
-  start screen).
+- `HANGAR_RENDERER=femtovg` uses the OpenGL renderer in a build with `--features opengl`; the
+  shipped exe has the software renderer only (it keeps the UI attached to the window while
+  resizing).
 - Commands run from Claude's bash tool run inside the Claude app's MSIX container: their
   writes to HKCU and AppData go to a private copy. Run the app from pwsh to see real effects.
 
-The first build takes a few minutes (libgit2, reqwest). `cargo check -j 2` is the cheap way
-to see compile errors.
+The first build takes a few minutes (libgit2, reqwest; debug builds optimize their
+dependencies too, so a debug window renders at near release speed). `cargo check -j 2` is the
+cheap way to see compile errors.
 
 ## Crate layout
 
 ```
 app/
   Cargo.toml, build.rs      slint-build of ui/main.slint (+ a size guard), the exe icon
+  vendor/                   Slint's software renderer with Chrome's text gamma (HANGAR-PATCH.md)
   .cargo/config.toml        RUST_MIN_STACK for rustc (Slint's generated code is deep)
   assets/                   app icons, hangar.rc
   tools/gen-icons.tsx       generates ui/icons/** and ui/kit/icons.slint from lucide-react
   measure/                  resize / memory measuring scripts, shot.ps1
   ui/
     main.slint              AppWindow: routes, floating layers, shortcuts, exports for Rust
+    with-gallery.slint      debug builds' root: main.slint plus the gallery
     theme.slint             Theme (every token of tokens.css), Ease, Mix, Tone
     api/types.slint         the src/api.ts types as Slint structs (shared)
     kit/                    the widget kit (kit.slint re-exports everything)
     icons/                  generated SVGs: lucide/, frames/ (rotation frames), custom/
-    shell/                  App + Caption globals, window chrome, StubNote
+    shell/                  App + Caption globals, window chrome
     areas/<area>/           one folder per phase-1 area (api.slint = its interface)
     gallery/gallery.slint   GalleryWindow (--gallery)
   src/
     main.rs                 startup (hangar-core's order), --gallery, renderer, identifier
+    instance.rs             single instance: the lock and the second-launch handoff
+    windows.rs              the process's windows ("main", "w1"...), what a second launch opens
+    legacy.rs               cleans up after the Tauri version (its WebView2 profile)
+    drive.rs                debug builds: HANGAR_DRIVE, scripted input and snapshots
     ui.rs                   the generated Slint code (`ui::AppWindow`, `ui::ProjectEntry`...)
     convert.rs              hangar-core structs -> Slint structs; util.ts helpers
     bridge.rs               worker threads / tokio -> results on the UI thread; events
     jobs.rs                 jobs.ts: running jobs for the close guard
     theme.rs                Windows app mode + "Animation effects", live
     platform.rs             HWND, window messages, clipboard, folder picker
-    frame.rs                frameless window (caption hit-testing from the Caption global)
-    shell/                  Ctx (shared state), boot / routing, toasts, overlay input hook
+    frame.rs                frameless window, per HWND (caption hit-testing, tao's insets)
+    shell/                  Ctx (per window), boot / routing, toasts, overlay input hook,
+                            layers.rs (the floating layers' instances: closing animations)
     areas/<area>            one Rust module per phase-1 area, entry point `install(ctx)`
     gallery.rs              opens the gallery windows
 ```
 
 ## Ownership
 
-Phase 1 runs one session per area, in parallel. Each area changes only its own files; the
-foundation files are frozen (if the kit or a shared type has to change, say so in the shared
-notes folder, or build an area-local widget in your own folder).
+Phase 1 ran one session per area, each in its own files; the table is still the map of who
+owns what. Since the integration the foundation isn't frozen any more, but keep the split:
+area code in the area folders, cross-area calls through `App` / `Ctx`.
 
-| Area | Owns (UI) | Owns (Rust) | Its registration lines | Replaces |
-| --- | --- | --- | --- | --- |
-| **workspace** | `ui/areas/workspace/**` | `src/areas/workspace/**` | `export { WorkspaceApi, BranchesApi } ...` in `ui/main.slint`; `workspace::install(ctx);` in `src/areas/mod.rs` | WorkspaceScreen, Sidebar, ProjectList, DetailPanel (+ SubmoduleDetail, Summary), Branches, Launchers |
-| **add-project** | `ui/areas/add-project/**` | `src/areas/add_project.rs` (may become a folder) | `export { AddProjectApi } ...`; `add_project::install(ctx);` | AddProjectDialog |
-| **settings** | `ui/areas/settings/**` | `src/areas/settings.rs` (may become a folder) | `export { SettingsApi } ...`; `settings::install(ctx);` | SettingsDialog (all tabs) and its About tab (Update.tsx AboutTab) |
-| **start** | `ui/areas/start/**` | `src/areas/start/**` | `export { PickerApi, SwitcherApi, SetupApi, UpdateApi, CloseGuardApi } ...`; `start::install(ctx);` | StartScreens (Splash, StartError, EnvBlocker, WorkspacePicker), WorkspaceSwitcher, WorkspaceSetup, UpdateButton + UpdateDialog, CloseGuard |
-| foundation (frozen) | `ui/main.slint` (except the area lines), `ui/theme.slint`, `ui/kit/**`, `ui/icons/**`, `ui/api/**`, `ui/shell/**`, `ui/gallery/**` | `src/main.rs`, `ui.rs`, `convert.rs`, `bridge.rs`, `jobs.rs`, `theme.rs`, `platform.rs`, `frame.rs`, `shell/**`, `gallery.rs`, `src/areas/mod.rs` (except the area lines), `build.rs`, `tools/`, `measure/` | | App.tsx, common.tsx, Tooltips.tsx, TitleBar.tsx, Brand.tsx, the styles |
+| Area | UI | Rust | Replaces |
+| --- | --- | --- | --- |
+| **workspace** | `ui/areas/workspace/**` | `src/areas/workspace/**` | WorkspaceScreen, Sidebar, ProjectList, DetailPanel (+ SubmoduleDetail, Summary), Branches, Launchers |
+| **add-project** | `ui/areas/add-project/**` | `src/areas/add_project/**` | AddProjectDialog |
+| **settings** | `ui/areas/settings/**` | `src/areas/settings/**` | SettingsDialog (its About tab is the start area's `AboutTab`) |
+| **start** | `ui/areas/start/**` | `src/areas/start/**` | StartScreens, WorkspaceSwitcher, WorkspaceSetup, Update.tsx (button, dialog, AboutTab, notes), CloseGuard |
+| foundation | `ui/main.slint`, `theme.slint`, `kit/**`, `icons/**`, `api/**`, `shell/**`, `gallery/**` | `main.rs`, `instance.rs`, `windows.rs`, `ui.rs`, `convert.rs`, `bridge.rs`, `jobs.rs`, `theme.rs`, `platform.rs`, `frame.rs`, `legacy.rs`, `drive.rs`, `shell/**`, `gallery.rs`, `build.rs` | App.tsx, common.tsx, Tooltips.tsx, TitleBar.tsx, Brand.tsx, the styles, src-tauri's shell |
 
-Rules:
-- A new global in your area: declare it in your `api.slint` and add its name to **your** export
-  line in `ui/main.slint`. Structs and enums need no export (Slint generates every type the
-  UI uses). New Rust modules go under your folder.
-- Cross-area calls go through the `App` global (below), never by importing another area's
-  files. The only cross-area imports are the start area's `UpdateButton` and
-  `WorkspaceSwitcherButton`, placed by the shell's title bars: keep them property-free
-  (apart from `preview` / `force-shown`).
-- New Cargo dependencies: a commit of its own that only touches `app/Cargo.toml` and
-  `Cargo.lock`, mentioned in the notes folder (other areas may add some too). `Cargo.lock` was
-  seeded from `crates/hangar-core/Cargo.lock`; keep hangar-core's packages at those versions.
-- Build with `cargo check -j 2` while iterating; release builds peak at about 2.3 GB of RAM
-  per rustc. `build.rs` refuses to go on if the generated Rust passes 40 MB (see Gotchas).
+- A new global: declare it in the area's `api.slint` and add it to that area's export line in
+  `ui/main.slint`. Structs and enums need no export.
+- Cross-area calls go through the `App` global (below); the only cross-area imports are the
+  start area's `UpdateButton` and `WorkspaceSwitcherButton` (title bars) and its `AboutTab`
+  (Settings).
+- `Cargo.lock` was seeded from `crates/hangar-core/Cargo.lock`; keep hangar-core's packages at
+  those versions.
+- Build with `cargo check -j 2` while iterating; a release build peaks at about 2.5 GB of RAM
+  for the hangar crate (fat LTO a little more). `build.rs` refuses to go on if the generated
+  Rust passes 40 MB (see Gotchas).
 
 ## Shared state and cross-area calls: the `App` global (`ui/shell/app.slint`)
 
@@ -119,42 +129,31 @@ The same state on the Rust side is `Ctx` (`src/shell/mod.rs`), handed to every a
 `ctx.show_workspace(view)`, `ctx.leave_workspace()`, `ctx.on_workspace_change(f)` (open, switch
 and leave), `ctx.request_close()`, `ctx.quit()`, `ctx.jobs`, `ctx.bridge`, `ctx.hangar()`.
 
-## The stubs and their interfaces
+## Areas and their interfaces
 
 An area's interface is its `ui/areas/<area>/api.slint`: one global per React component (or
 group), whose properties are that component's props and state and whose callbacks are its
-handlers; comments name the React prop each member stands for. Components in the area's
-other .slint files take the React props as Slint properties (data React derives from
-`projects` / `statuses` arrives precomputed: Slint can't filter arrays). Each stub shows a
-`StubNote` ("X (stub) · Port of src/components/X.tsx") where the real UI goes; delete it when
-you port. Each Rust module has one entry point, `install(ctx)`, and a comment at its top
-listing what is left to port.
+handlers; comments name the React prop each member stands for. Each Rust module has one entry
+point, `install(ctx)`, called once per window. The area notes in the shared notes folder
+(`p1-*.md`) list what each port verified and its known differences.
 
 | Area | Globals | Components |
 | --- | --- | --- |
-| workspace | `WorkspaceApi` (view, search, sort, selection, rows, counts, bulk progress, the right panel, the context menu, every `Actions` callback), `BranchesApi`; structs `ViewRef`, `ListRow`, `ViewCounts`, `SubIssues` | `WorkspaceScreen` (lays out the shell's `TopBar`, the three panes and the row context menu), `Sidebar`, `ProjectList`, `DetailPanel`, `SubmoduleDetail`, `Summary`, `BranchesSection`, `OpenButtons` |
-| add-project | `AddProjectApi` (tab, busy + job progress, the four tabs' fields) | `AddProjectDialog` (780 px, tall, tabs, footer with JobBar / Cancel) |
-| settings | `SettingsApi` (tab, GitHub sign-in, categories, workspace removal, About, `show-about-slint`) | `SettingsDialog` (flush modal with the section nav), `AboutTab` with the **AboutSlint slot** |
-| start | `PickerApi`, `SwitcherApi`, `SetupApi`, `UpdateApi` (+ `UpdatePhase`), `CloseGuardApi` | `Splash` (done), `StartError`, `EnvBlocker`, `WorkspacePicker`, `WorkspaceSwitcherButton` (done) + `WorkspaceSwitcherPopover`, `WorkspaceSetupDialog`, `UpdateButton` (done) + `UpdateDialog`, `CloseGuardDialog` |
-
-The stubs are wired to hangar-core enough to use the app end to end: boot reopens the last
-workspace (or the jump-list one) or shows the picker; the picker opens or sets up a folder
-(native folder picker); the workspace screen scans the projects, filters by view and search,
-selects, opens in VS Code / Explorer and has a two-item context menu; the switcher lists,
-filters and switches; the dialogs open and close; "Check for updates" works; closing asks
-while jobs run.
-
-**AboutSlint slot**: `SettingsApi.show-about-slint` (off) shows Slint's `AboutSlint` widget in
-the About tab, for the royalty-free licence's attribution. Turn it on (or drop it for a badge
-on a public page) when the licence choice is made.
+| workspace | `WorkspaceApi`, `BranchesApi` | `WorkspaceScreen` (top bar, sidebar, list, detail panels, context menu) |
+| add-project | `AddProjectApi` | `AddProjectDialog` (four tabs, footer with JobBar / Cancel) |
+| settings | `SettingsApi` | `SettingsDialog` (GitHub, Categories, Environment, Workspace, About) |
+| start | `PickerApi`, `SwitcherApi`, `SetupApi`, `UpdateApi`, `AboutApi`, `CloseGuardApi`, `StartUtil` | `Splash`, `StartError`, `EnvBlocker`, `WorkspacePicker`, switcher button + popover, `WorkspaceSetupDialog`, `UpdateButton` + `UpdateDialog`, `AboutTab`, `CloseGuardDialog` |
 
 Shared API types are in `ui/api/types.slint` (`ProjectEntry`, `GitStatus`, `SubmoduleInfo`,
 `BranchList`, `Account`, `GhRepo`, `WorkspaceSummary`, `JobProgress`, ...), filled from
-hangar-core's structs by `src/convert.rs` (`convert::project`, `git_status`, `submodule`,
-`branch_list`, `account`, `gh_repo`, ... plus util.ts's `rel_time`, `until_time`,
-`short_path`, `base_name`, `same_path`, `repo_label`, `project_titles`, `uncommitted`,
-`fmt_bytes`). Slint has no null: see the mapping at the top of that file. `ProjectEntry`
-carries `title`, `title-owner`, `title-name` and `subtitle` precomputed.
+hangar-core's structs by `src/convert.rs`. Slint has no null: see the mapping at the top of
+that file. `ProjectEntry` carries `title`, `title-owner`, `title-name` and `subtitle`
+precomputed.
+
+Debug-only switches (release builds ignore them): `HANGAR_DRIVE=<folder>` (src/drive.rs:
+clicks, keys, `snap`, per window), `HANGAR_FAKE_GITHUB=1` and `HANGAR_PICK_FOLDER=<path>`
+(add-project), `HANGAR_SETTINGS=<tab>[,state...]` (settings/preview.rs), `HANGAR_TEST_*`
+(start/testing.rs).
 
 ## Backend bridge (`src/bridge.rs`, `src/jobs.rs`)
 
@@ -232,9 +231,9 @@ does. Surfaces, the legacy aliases, borders, ink, accent, status colours (`-soft
 | `PanelCard` | `.panel-card` (start screens) | children, `inset`, `spacing` |
 | `ScrollArea` | the 8 px overlay scrollbar | `content-height`, `scroll-y`, `inner-width`, `gutter-both`, `reveal(top, h)`, `scroll-to(y)` |
 | `Toast`, `ToastStack` | `.toast`, `.toasts` | the window has the stack: call `App.toast(kind, text)` |
-| `Modal`, `ModalTabs`, `ModalBody`, `ModalFooter` | common.tsx `Modal`, `Tabs`, `.modal-*` | inherit `Modal` (`title`, `dialog-width`, `tall`, `locked`, `close`) and put the parts inside; tabs `tabs: [TabItem]`, `value`, `disabled`, `locked`; body `flush`, `locked`, `spacing` |
-| `ContextMenu` | common.tsx `ContextMenu` | `at-x` / `at-y` (window coordinates), `items: [MenuEntry]`, `activated(id)`, `closed` |
-| `Popover` | the `.ws-pop` frame | `at-x` / `at-y`, `panel-width`, `anchor: Rect`, `dismissed`, children |
+| `Modal`, `ModalTabs`, `ModalBody`, `ModalFooter` | common.tsx `Modal`, `Tabs`, `.modal-*` | inherit `Modal` (`title`, `dialog-width`, `tall`, `locked`, `close`, `closing`, `handover`) and put the parts inside; tabs `tabs: [TabItem]`, `value`, `disabled`, `locked`; body `flush`, `locked`, `spacing` |
+| `ContextMenu` | common.tsx `ContextMenu` | `at-x` / `at-y` (window coordinates), `items: [MenuEntry]`, `closing`, `activated(id)`, `closed` |
+| `Popover` | the `.ws-pop` frame | `at-x` / `at-y`, `panel-width`, `anchor: Rect`, `closing`, `dismissed`, children |
 | `TooltipLayer`, `TipTrigger`, `TooltipBox` | Tooltips.tsx (`title=`) | widgets take `tooltip`; add a `TipTrigger` to your own elements |
 | `ComboList` | `.combo-list` | `items: [ComboItem]`, `current`, `pick(i)` |
 | `Hint`, `Mono`, `Caps`, `Heading` | `.hint`, `.mono`, section caps, dialog h2 | text styles |
@@ -245,6 +244,19 @@ Every interactive widget has `preview: Preview.none / hover / active / focus` to
 not after a click (`FocusState.keyboard`, set in src/shell/overlay.rs). Floating pieces close
 on an outside press the way React's document listeners do: src/shell/overlay.rs watches the
 press before Slint handles it and still lets it through.
+
+**Closing animations** (not in React, where floating UI unmounts at once): dialogs, the
+context menu, popovers, the colour picker and toasts animate out, their entrance played
+backwards in 100-140 ms on `Ease.exit` (`Theme.exit-*`, 0 with reduce motion). Each is drawn
+from a model of its instances, `[Layer]` in its API global, kept by src/shell/layers.rs:
+`for l in SettingsApi.layers: SettingsDialog { closing: l.closing; handover: l.handover; }`.
+Open and close a layer through `layers::show` / `open_modal` / `close` next to its `open` flag:
+the flag (the state) changes at once, the closing instance lingers only as a picture. A
+reopened layer gets a fresh instance (one still animating out goes at once), any press, wheel
+or key drops the closing instances first (overlay.rs `before`, so the input lands under them),
+and a dialog that opens as another closes takes over its backdrop. A closing instance must not
+act: guard callbacks and `changed` handlers with `!closing`. The tooltip fades out on its own
+(TooltipLayer), and the combo suggestions close at once (they follow typing).
 
 **Icons**: `Icons.<name>` for every lucide icon imported in `src/components` (48), plus
 hand-made glyphs (`hangar-mark`, `github-mark`, `explorer-app`, `terminal-app`, `vscode-app`,
@@ -266,8 +278,16 @@ file, so ask, or put an SVG in your area folder.
   matched (weights and line heights above came out of this).
 - Resize (`measure/drag.ps1` + `measure_right.py`, dark theme, start screen,
   software renderer): close button off by more than 2 px in **0 / 70** frames, worst 0 px.
-- Memory: ~11 MB private at the start screen. Release build: about 2 min incremental, peak
-  2.3 GB per rustc; exe ~21 MB (libgit2, TLS and the software renderer included).
+- Integration (phase 2a), against the Tauri build of the same commit on one throwaway
+  workspace: the workspace screen (summary, hover, selection, submodules, Reference, search,
+  context menu), the switcher, Add project's four tabs, Settings' five tabs and the start
+  screen, the start area's dialogs, EnvBlocker and StartError (against its React harness),
+  light and dark, checked at full size for text weight and line height: mean per-channel
+  difference 0.4-5 of 255 (text antialiasing: WebView2 draws ClearType, Slint grayscale; the
+  backdrop blur); window geometry identical. Fresh start on the workspace screen: first frame
+  ~110 ms (Tauri 430-560), 1 process, ~14.7 MB private (Tauri 7 processes, ~250 MB). Resize
+  frame (release): ~8-12 ms at 1320 x 820, 12-22 ms at 3300 x 1380 (machine under load).
+  Details in the shared notes (`phase2-integration.md`).
 
 ## Known differences from the WebView2 UI
 
@@ -279,34 +299,68 @@ file, so ask, or put an SVG in your area folder.
   spinners and turning chevrons use pre-rotated frames.
 - Slint's drop shadow follows the element's fill alpha (CSS `filter: drop-shadow`), so a
   hovered default button (translucent fill) casts a fainter xs shadow than in CSS.
-- Text: Slint rasterizes without DirectWrite's contrast boost, so text, light-on-dark text
-  most, looks a touch thinner; `font-variant-numeric: tabular-nums` isn't available; password
-  bullets are larger.
+- Text: Slint rasterizes in grayscale (no ClearType colour fringes) and without DirectWrite's
+  vertical hinting, so some glyphs sit up to a pixel lower or end a pixel shorter at the top.
+  The weight matches: the vendored renderer applies Chrome's text gamma and contrast (without
+  it, light-on-dark text looked a weight lighter). Monospaced text wraps like CSS's
+  `overflow-wrap: anywhere` where it was ported (the inspector's remotes); elsewhere
+  char-wrap breaks at the width limit rather than after a hyphen.
+  `font-variant-numeric: tabular-nums` isn't available; password bullets are larger.
 - Text fields have no right-click menu (Chromium's Cut / Copy / Paste); Slint's
   `ContextMenuArea` could add one in the kit's look.
 - Segmented options aren't Tab stops yet. Tab order is Slint's (no focus trap, as in React);
   a modal takes focus when it opens so Esc reaches it.
 - Wheel scrolling uses Chromium's 100 px a notch with a 120 ms ease, not Chromium's exact
   smooth-scroll curve.
+- Deliberate: dialogs, menus, popovers, tooltips and toasts animate out when they close (see
+  the kit section); React's unmount at once. Add project's History hint keeps the taller
+  wording's height (React's dialog jumped by a line when the option changed).
 
-## For phase 2 (cut-over)
+## Windows, second launch and packaging hooks
 
-- Single-instance handoff (a second launch passes its arguments, then
-  `check_for_update_soon()`), see `main.rs` TODO and hangar-core's README.
-- packaging's notes: on `--after-update <pid>` wait for the pid before anything (hangar-core's
-  `finish_update` does it); delete the Tauri WebView2 profile
-  (`%LOCALAPPDATA%\io.hangar.desktop\EBWebView`) in the background; add a VERSIONINFO with
-  the tag's version to `assets/hangar.rc`.
-- `Account.avatar` and `App.icons` (VS Code's logo, a data URL from `app_icons`) aren't
-  loaded yet: they need an HTTP fetch / PNG decode (the workspace and settings areas use them).
+- `src/windows.rs` opens windows like Tauri did: "main" centred (by its inner size, as tao),
+  later ones cascaded by Windows, each with its own `Ctx`, jobs and close guard; Hangar exits
+  after the last one, which also decides what a plain start reopens.
+- A second launch (`src/instance.rs`): `--workspace <p>` focuses the window showing it, a
+  plain launch the window used last, `--new-window` (and a workspace no window shows) opens a
+  window; minimized windows are restored; `check_for_update_soon()` runs.
+- Startup order (main.rs): `updates::finish_update()` (`--after-update <pid>`: wait for the old
+  copy, delete `hangar.exe.old`), the single-instance check, the taskbar ID, the Tauri
+  WebView2 profile cleanup (background thread, `src/legacy.rs`), long paths, jump list, update
+  watch, then the first window.
+- `assets/hangar.rc` is a template: build.rs fills in the icon path and the Cargo version
+  (VERSIONINFO with the Tauri exe's fields), so `packaging/build-release.ps1` can check it.
+- Release profile: fat LTO, codegen-units 1, strip, panic abort, software renderer only:
+  23.2 MB. Thin LTO was 1.1 MB bigger, the OpenGL renderer 0.8 MB, the gallery 1.8 MB;
+  opt-level "s" for the generated UI code would save ~4 MB more but makes a resize frame
+  20-40 % slower, so it isn't used. Tauri's exe is 8.2 MB (the UI is a 375 KB JS bundle run
+  by the separately installed WebView2).
 
 ## Gotchas
 
+- **Focus can vanish.** When the focused element is destroyed (a tab switch, a closing
+  popover, a clicked button that disappears), Slint leaves nothing focused and key events go
+  nowhere, while React's window listeners keep working. The window takes the focus back when
+  a menu or popover closes (main.slint `focus-window()`, called from overlay.rs before the
+  press that closed it is handled) and dialogs take it back when their tab changes
+  (`focus-dialog()`); do the same for anything new that can lose it.
+- **Line heights.** Slint makes every line natural height x line-height-factor, half-leading
+  included, so never pad text by half-leading on top. The natural height depends on the font
+  (Segoe UI Variable ~1.33 em, Cascadia Mono ~1.16 em): take the factor from a hidden
+  ten-line probe, in a zero-size box (a component is as big as its largest child), and give
+  multi-line blocks an exact height (Slint rounds a text block up to whole pixels):
+  `KvText` (areas/workspace/common.slint) and the kit's `Callout` do this. A Text whose height
+  depends on its width can't sit in a FlexboxLayout (binding loop): use one-line words there.
+  A fixed-height child of a HorizontalLayout sits at the top, not centred like CSS's
+  `align-items: center`.
+- **A root `opacity`, `visible` or drop shadow makes Slint inline the component at every
+  use** (Button, TextField and Checkbox put theirs on an inner wrapper for that reason).
 - **Nested function calls in .slint can explode.** The compiler inlines calls by
   substituting arguments, so `f(g(h(x)))` with `x` used several times inside grows the
   generated Rust exponentially: one easing helper produced 104 MB of Rust and rustc took all
   64 GB of RAM. Pass intermediate results through `let`. `build.rs` stops at 40 MB of
-  generated code; the whole UI is ~18 MB today (half of it the gallery).
+  generated code (it is named after the root file: `main.rs` in release builds,
+  `with-gallery.rs` in debug ones); the UI is ~24 MB today, ~29 MB with the gallery.
 - rustc overflows its stack on the generated code without `RUST_MIN_STACK`
   (`.cargo/config.toml` sets it).
 - Reserved property names on components: `padding*`, `row`, `focus()` and `clear-focus()`

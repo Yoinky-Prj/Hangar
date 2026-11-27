@@ -2,7 +2,7 @@
 // Environment, Workspace, About; AboutTab lives in Update.tsx). Rust side:
 // src/areas/settings.rs. Opened with App.open-settings(tab).
 import { DeviceCode, TokenInfo } from "../../api/types.slint";
-import { Rect } from "../../kit/kit.slint";
+import { Rect, Layer } from "../../kit/kit.slint";
 
 // One category row of the Categories tab: ws.config.categories[i] plus how many projects use
 // it (React counts `projects` while rendering; Slint can't filter arrays, so Rust keeps it).
@@ -68,6 +68,8 @@ export struct RichWord {
 // tabs' own state is App state; the setters are callbacks here.
 export global SettingsApi {
     in-out property <bool> open;
+    // Its instances (src/shell/layers.rs): the open one and any still animating out.
+    in-out property <[Layer]> layers;
     // SettingsTab: "github" | "categories" | "environment" | "workspace" | "about"
     in-out property <string> tab: "github";
     // The tab changed (leaving GitHub unmounts GitHubTab: its polling stops).
@@ -103,6 +105,8 @@ export global SettingsApi {
     // its model (color.rs). Open it for `key` (a category id, or "new") at the swatch's colour
     // and window box; the owner follows picker.hex while picker.key is its key.
     in-out property <ColorPickerView> picker;
+    // The picker's instances (src/shell/layers.rs): it animates out when it closes.
+    in-out property <[Layer]> picker-layers;
     callback picker-open(string, string, Rect);
     // Close it (Enter, a second click on the swatch); `refocus` hands focus back to the swatch.
     callback picker-close(bool);
@@ -142,18 +146,6 @@ export global SettingsApi {
     pure callback parse-color(string) -> color;
     // A hint with inline markup: `mono` and **bold**, split into words.
     pure callback rich(string) -> [RichWord];
-
-    // ---- About tab (Update.tsx AboutTab) ----
-    in-out property <bool> checking;
-    in-out property <bool> up-to-date;
-    in-out property <string> about-error;
-    // whose notes the changelog shows while an update waits: "new" | "installed"
-    in-out property <string> notes-shown: "new";
-    callback check-for-update();
-    callback open-releases();
-    // The "Made with Slint" attribution (AboutSlint). Off until the licence is settled: the
-    // royalty-free licence needs either this in About or a badge on a public page.
-    in-out property <bool> show-about-slint: false;
 
     callback close();
 }

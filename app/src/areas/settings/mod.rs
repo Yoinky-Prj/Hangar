@@ -1,12 +1,12 @@
-//! Area "settings": SettingsDialog.tsx (GitHub, Categories, Environment, Workspace) and the
-//! About tab (Update.tsx AboutTab, ported by the start area; this module keeps the stub's
-//! "Check for updates" wiring). UI: ui/areas/settings/.
+//! Area "settings": SettingsDialog.tsx (GitHub, Categories, Environment, Workspace). The About
+//! tab is the start area's AboutTab (Update.tsx; its state is AboutApi, wired in
+//! src/areas/start/update.rs). UI: ui/areas/settings/.
 //!
 //! - `github`: device-code sign-in (github_start_device, then github_poll_device every
 //!   `interval` s, SlowDown raising it), personal access token, sign-out, the client id.
 //! - `categories`: the rows (kept in place, so a row keeps unsaved edits), add / rename /
-//!   recolour / delete, then onConfig (ctx.set_workspace_config + WorkspaceApi.refresh).
-//! - `color`: input[type=color]'s native colour dialog (ChooseColorW, as Chromium).
+//!   recolour / delete, then onConfig (ctx.set_workspace_config; the workspace screen rescans).
+//! - `color`: input[type=color]'s popover (Chromium's colour picker model, in the app's look).
 //! - `text`: util.ts fmtDate / untilTime, TokenLine, the hint markup.
 //! - Workspace tab: "Remove from Hangar" (forget_workspace -> ctx.set_settings, toast,
 //!   ctx.leave_workspace; refused while ctx.jobs runs).
@@ -26,10 +26,9 @@ use std::rc::Rc;
 use slint::{ComponentHandle, VecModel};
 
 use crate::convert;
+use crate::shell::layers::{self, Exit};
 use crate::shell::{Ctx, ToastKind};
 use crate::ui::{App, CategoryRow, SettingsApi};
-
-const RELEASES_URL: &str = "https://github.com/Yoinky-Prj/Hangar/releases";
 
 /// The dialog's own state on the Rust side.
 pub(crate) struct State {
@@ -63,10 +62,8 @@ pub fn install(ctx: &Rc<Ctx>) {
         let (Some(app), Some(ctx)) = (weak.upgrade(), c.upgrade()) else { return };
         let api = app.global::<SettingsApi>();
         api.set_tab(tab);
-        api.set_up_to_date(false);
-        api.set_about_error("".into());
         categories::refresh_rows(&ctx, &st);
-        api.set_open(true);
+        set_open(&app, true);
     });
 
     // onClose (the dialog unmounts: GitHubTab's cleanup stops polling)
@@ -75,7 +72,7 @@ pub fn install(ctx: &Rc<Ctx>) {
     api.on_close(move || {
         if let Some(app) = weak.upgrade() {
             github::unmount(&app, &st);
-            app.global::<SettingsApi>().set_open(false);
+            set_open(&app, false);
         }
     });
     let weak = app.as_weak();
@@ -91,9 +88,15 @@ pub fn install(ctx: &Rc<Ctx>) {
     github::install(ctx, &app, &state);
     categories::install(ctx, &app, &state);
     install_workspace_tab(ctx, &app, &state);
-    install_about(ctx, &app);
     #[cfg(debug_assertions)]
     preview::install(ctx, &state);
+}
+
+/// The dialog opens or closes (closing, it animates out: src/shell/layers.rs).
+fn set_open(app: &crate::ui::AppWindow, open: bool) {
+    let api = app.global::<SettingsApi>();
+    api.set_open(open);
+    layers::show(app, &api.get_layers(), open, Exit::Modal);
 }
 
 /// WorkspaceTab's onRemove (WorkspaceScreen.tsx): not while jobs run; forget the workspace,
@@ -118,49 +121,8 @@ fn install_workspace_tab(ctx: &Rc<Ctx>, app: &crate::ui::AppWindow, state: &Rc<S
         }
         ctx.toast(ToastKind::Ok, format!("Removed \"{}\" from Hangar. Its folder is untouched.", ws.config.name));
         github::unmount(&app, &st);
-        app.global::<SettingsApi>().set_open(false);
+        set_open(&app, false);
         ctx.leave_workspace();
         true
-    });
-}
-
-/// About (Update.tsx AboutTab): the stub's update check, kept until the start area's
-/// AboutTab replaces it at integration.
-fn install_about(ctx: &Rc<Ctx>, app: &crate::ui::AppWindow) {
-    let api = app.global::<SettingsApi>();
-    let weak = app.as_weak();
-    let c = Rc::downgrade(ctx);
-    api.on_check_for_update(move || {
-        let (Some(app), Some(ctx)) = (weak.upgrade(), c.upgrade()) else { return };
-        let api = app.global::<SettingsApi>();
-        api.set_checking(true);
-        api.set_about_error("".into());
-        api.set_up_to_date(false);
-        let weak = app.as_weak();
-        let c = Rc::downgrade(&ctx);
-        ctx.bridge.run(
-            |h| async move { h.check_for_update().await },
-            move |res| {
-                let (Some(app), Some(ctx)) = (weak.upgrade(), c.upgrade()) else { return };
-                let api = app.global::<SettingsApi>();
-                api.set_checking(false);
-                match res {
-                    Ok(found) => {
-                        api.set_up_to_date(found.is_none());
-                        let s = ctx.hangar().update_status();
-                        app.global::<App>().set_update(convert::update_status(&s));
-                    }
-                    Err(e) => api.set_about_error(e.to_string().into()),
-                }
-            },
-        );
-    });
-    let c = Rc::downgrade(ctx);
-    api.on_open_releases(move || {
-        if let Some(ctx) = c.upgrade()
-            && let Err(e) = ctx.hangar().open_url(RELEASES_URL)
-        {
-            ctx.toast(ToastKind::Error, e.to_string());
-        }
     });
 }

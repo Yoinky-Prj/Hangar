@@ -22,7 +22,7 @@ fn open(choice: &str) -> Result<GalleryWindow, slint::PlatformError> {
             }
         });
     }
-    crate::shell::overlay::install(&w);
+    crate::shell::overlay::install(&w, || {}, || {});
 
     // Theme: follow Windows unless this window's switch pins it.
     let choice = Rc::new(RefCell::new(choice.to_string()));
@@ -63,7 +63,7 @@ fn open(choice: &str) -> Result<GalleryWindow, slint::PlatformError> {
         let mut items: Vec<ToastData> = w.get_toasts().iter().collect();
         let keep = items.len().saturating_sub(4);
         items.drain(..keep);
-        items.push(ToastData { id, kind, text });
+        items.push(ToastData { id, kind, text, leaving: false });
         w.set_toasts(ModelRc::new(VecModel::from(items)));
         let weak = w.as_weak();
         let ms = if kind == ToastKind::Error { 10_000 } else { 4_500 };

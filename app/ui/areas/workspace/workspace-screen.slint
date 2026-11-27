@@ -460,12 +460,13 @@ export component WorkspaceScreen {
             }
         }
     }
-    if WorkspaceApi.menu-open: ContextMenu {
+    for l in WorkspaceApi.menu-layers: ContextMenu {
         at-x: WorkspaceApi.menu-x;
         at-y: WorkspaceApi.menu-y;
         items: WorkspaceApi.menu-items;
+        closing: l.closing;
         closed => {
-            WorkspaceApi.menu-open = false;
+            WorkspaceApi.close-menu(l.id);
         }
         activated(id) => {
             WorkspaceApi.menu-activated(id);

@@ -8,6 +8,7 @@ use slint::ComponentHandle;
 
 use crate::convert;
 use crate::shell::Ctx;
+use crate::shell::layers::{self, Exit};
 use crate::ui::{AboutApi, App, AppWindow, UpdateApi, UpdatePhase};
 
 use super::testing;
@@ -59,6 +60,7 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
             api.set_total(-1.0);
             api.set_error("".into());
             api.set_dialog_open(true);
+            layers::open_modal(&app, &api.get_layers());
         }
     });
     let api = app.global::<UpdateApi>();
@@ -68,6 +70,7 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
             let api = app.global::<UpdateApi>();
             if api.get_phase() == UpdatePhase::Ask {
                 api.set_dialog_open(false);
+                layers::show(&app, &api.get_layers(), false, Exit::Modal);
             }
         }
     });
@@ -136,9 +139,6 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
 
     // ---- AboutTab ----
     let api = app.global::<AboutApi>();
-    if testing::var("HANGAR_TEST_ABOUT").is_some() {
-        api.set_preview(true);
-    }
     let c = Rc::downgrade(ctx);
     api.on_check(move || {
         let Some(ctx) = c.upgrade() else { return };

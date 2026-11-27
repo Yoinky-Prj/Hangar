@@ -405,22 +405,91 @@ export component SecHead {
     }
 }
 
-// .kv .k: the 82 px muted key of a kv row (12px, on the 12.5px value's line box).
+// The .kv grid's line boxes, as WebView2 lays them out (CSS line-height 1.45): the 12px keys and
+// mono values 17.4 px a line, the 12.5px values 18.125 px. A row is baseline-aligned: the key
+// sits 1 px below a 12.5px value's top and 1 px above a mono value's (KvKeyCell / KvValueCell),
+// so a one-line row is 18.4 px and rows are 25.4 px apart with the 7 px gap.
+
+// .kv .k: the 82 px muted key (12px on its 17.4 px line).
 export component KvKey inherits Text {
     width: 82px;
     font-size: 12px;
     color: Theme.text-muted;
     vertical-alignment: center;
-    height: 12.5px * 1.45;
+    height: 12px * 1.45;
 }
 
-// A .kv .v value (12.5px, wraps anywhere), at line-height 1.45.
-export component KvText inherits Text {
+// The key's place in a row: `mono` when the row's value is mono (the key is then the higher one).
+export component KvKeyCell inherits VerticalLayout {
+    in property <string> text;
+    in property <bool> mono;
+    alignment: start;
+    padding-top: root.mono ? 0px : 1px;
+    KvKey {
+        text: root.text;
+    }
+}
+
+// A .kv .v value (12.5px, or mono 12px; wraps anywhere), on CSS's line boxes. Slint spaces
+// lines by the font's own natural height (Segoe UI Variable ~1.33 em, Cascadia Mono ~1.16 em),
+// so a hidden ten-line probe measures it and the factor turns it into 1.45 x the font size; the
+// block gets an exact height (Slint rounds a text block up to whole pixels, which adds up down a
+// card).
+export component KvText {
+    in property <string> text;
+    in property <string> font-family: Theme.font-sans;
+    in property <length> font-size: 12.5px;
+    in property <brush> color: Theme.text;
+    // overflow-wrap: anywhere (Slint's word-wrap never splits a word: prose sets word-wrap)
+    in property <TextWrap> wrap: TextWrap.char-wrap;
+    out property <length> line: root.font-size * 1.45;
+    // whole lines at this width (Slint's own height is a little more, rounded up); not for a
+    // FlexboxLayout, which sizes both axes at once (KvWord)
+    property <int> lines: max(1, round(t.preferred-height / root.line));
+    out property <length> block: root.lines * root.line;
+    min-width: t.min-width;
+    preferred-width: t.preferred-width;
+    min-height: root.block;
+    preferred-height: root.block;
+    max-height: root.block;
+    probe := Text {
+        visible: false;
+        text: "H\nH\nH\nH\nH\nH\nH\nH\nH\nH";
+        font-family: root.font-family;
+        font-size: root.font-size;
+    }
+    t := Text {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.block;
+        text: root.text;
+        font-family: root.font-family;
+        font-size: root.font-size;
+        color: root.color;
+        wrap: root.wrap;
+        vertical-alignment: top;
+        line-height-factor: root.line / max(0.1px, probe.preferred-height / 10);
+    }
+}
+
+// One word or phrase of a .kv value laid out in a FlexboxLayout (Changes, Upstream, Last commit):
+// one line, on CSS's line box (1.45 x the font size, glyphs centred as half-leading puts them).
+// KvText measures its lines from its width, which a FlexboxLayout can't give it.
+export component KvWord inherits Text {
     font-size: 12.5px;
     color: Theme.text;
-    // overflow-wrap: anywhere (Slint's word-wrap never splits a word: prose sets word-wrap)
-    wrap: char-wrap;
-    line-height-factor: Theme.lh-145;
+    wrap: no-wrap;
+    height: self.font-size * 1.45;
+    vertical-alignment: center;
+}
+
+// The value's place in a row: `mono` values sit 1 px lower than the key (KvKeyCell).
+export component KvValueCell inherits VerticalLayout {
+    in property <bool> mono;
+    alignment: start;
+    horizontal-stretch: 1;
+    padding-top: root.mono ? 1px : 0px;
 }
 
 // One .kv row with a plain value: the key and the value (12.5px, or mono 12px), muted for
@@ -434,16 +503,19 @@ export component KvLine {
     in property <bool> words;
     HorizontalLayout {
         spacing: 10px;
-        KvKey {
+        KvKeyCell {
             text: root.key;
+            mono: root.mono;
         }
-        KvText {
-            horizontal-stretch: 1;
-            text: root.value;
-            font-family: root.mono ? Theme.mono : Theme.font-sans;
-            font-size: root.mono ? 12px : 12.5px;
-            color: root.muted ? Theme.text-muted : Theme.text;
-            wrap: root.words ? TextWrap.word-wrap : TextWrap.char-wrap;
+        KvValueCell {
+            mono: root.mono;
+            KvText {
+                text: root.value;
+                font-family: root.mono ? Theme.mono : Theme.font-sans;
+                font-size: root.mono ? 12px : 12.5px;
+                color: root.muted ? Theme.text-muted : Theme.text;
+                wrap: root.words ? TextWrap.word-wrap : TextWrap.char-wrap;
+            }
         }
     }
 }

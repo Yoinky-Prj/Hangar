@@ -4,7 +4,7 @@
 //
 // Data in, callbacks out. Each global replaces one React component's props and state; the
 // comments name the React prop or state each member stands for.
-import { Rect } from "../../kit/kit.slint";
+import { Rect, Layer } from "../../kit/kit.slint";
 import { WorkspaceSummary, FolderInspection } from "../../api/types.slint";
 
 // ---------------------------------------------------------------- helpers (util.ts)
@@ -96,6 +96,8 @@ export global PickerApi {
 // popover is drawn at window level (main.slint), like React's portal.
 export global SwitcherApi {
     in-out property <bool> open;
+    // Its instances (src/shell/layers.rs): the open one and any still animating out.
+    in-out property <[Layer]> layers;
     in-out property <Rect> anchor;
     in-out property <bool> list-loaded;
     // The full list (list_workspaces) and the filtered rows (shown).
@@ -104,6 +106,9 @@ export global SwitcherApi {
     in-out property <string> query;
     in-out property <int> cursor;
     callback toggle();
+    // A press outside the popover (its Popover's `dismissed`): close it if instance `id` is
+    // the open one.
+    callback dismiss(int);
     callback query-changed(string);
     callback move-cursor(int);
     // pick(index into shown)
@@ -120,6 +125,8 @@ export global SwitcherApi {
 // App.open-setup(path, entry-count).
 export global SetupApi {
     in-out property <bool> open;
+    // Its instances (src/shell/layers.rs): the open one and any still animating out.
+    in-out property <[Layer]> layers;
     in-out property <string> path;
     in-out property <int> entry-count;
     in-out property <bool> busy;
@@ -135,6 +142,8 @@ export enum UpdatePhase { ask, downloading, installing }
 
 export global UpdateApi {
     in-out property <bool> dialog-open;
+    // The dialog's instances (src/shell/layers.rs).
+    in-out property <[Layer]> layers;
     in-out property <UpdatePhase> phase: UpdatePhase.ask;
     // update-progress: bytes done and total (-1 = unknown).
     in-out property <float> done;
@@ -157,9 +166,6 @@ export global AboutApi {
     callback check();
     // "Open releases" (portable copies).
     callback open-releases();
-    // Debug builds only (HANGAR_TEST_ABOUT=1): show the About tab in a stand-in for the
-    // Settings dialog over the start screen, until the settings area hosts it.
-    in-out property <bool> preview;
 }
 
 // ---------------------------------------------------------------- CloseGuard
@@ -167,6 +173,8 @@ export global AboutApi {
 // CloseGuard(): asks before closing while App.jobs isn't empty.
 export global CloseGuardApi {
     in-out property <bool> asking;
+    // The dialog's instances (src/shell/layers.rs).
+    in-out property <[Layer]> layers;
     in-out property <bool> stopping;
     // Some running job can be cancelled ("Cancel & close" shows).
     in-out property <bool> cancellable;

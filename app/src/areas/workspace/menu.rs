@@ -8,6 +8,7 @@ use slint::{ComponentHandle, Image};
 use super::{Ws, view};
 use crate::convert;
 use crate::shell::Ctx;
+use crate::shell::layers::{self, Exit};
 use crate::ui::{App, Icons, MenuEntry, Section, WorkspaceApi};
 
 /// What a menu item does (its MenuItem.onClick).
@@ -133,21 +134,24 @@ pub fn install(ctx: &Rc<Ctx>, ws: &Rc<Ws>) {
         let Some(items) = menu_items(&w, &ctx, &icons, &key) else { return };
         w.st.borrow_mut().menu = items.actions;
         let api = app.global::<WorkspaceApi>();
-        let reopen = api.get_menu_open();
         api.set_menu_items(convert::model(items.entries));
         api.set_menu_x(x);
         api.set_menu_y(y);
-        if reopen {
-            // A menu is still up: let it go first, so the new one mounts (and measures) afresh.
-            api.set_menu_open(false);
-            let weak = app.as_weak();
-            slint::Timer::single_shot(std::time::Duration::from_millis(1), move || {
-                if let Some(app) = weak.upgrade() {
-                    app.global::<WorkspaceApi>().set_menu_open(true);
-                }
-            });
-        } else {
-            api.set_menu_open(true);
+        // A menu still up goes at once, so the new one mounts (and measures) afresh.
+        let m = api.get_menu_layers();
+        layers::close(&m, None, 0);
+        layers::open(&m);
+        api.set_menu_open(true);
+    });
+
+    // The menu closed itself (Escape, a press outside, a pick): it animates out.
+    let weak = app.as_weak();
+    api.on_close_menu(move |id| {
+        if let Some(app) = weak.upgrade() {
+            let api = app.global::<WorkspaceApi>();
+            if layers::close(&api.get_menu_layers(), Some(id), Exit::Pop.ms(&app)) {
+                api.set_menu_open(false);
+            }
         }
     });
 

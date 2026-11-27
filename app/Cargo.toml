@@ -11,8 +11,9 @@ name = "hangar"
 path = "src/main.rs"
 
 [features]
-default = ["opengl"]
-# FemtoVG on OpenGL, selectable with HANGAR_RENDERER=femtovg. Without it the build is software-only.
+default = []
+# FemtoVG on OpenGL, selectable with HANGAR_RENDERER=femtovg (`cargo build --features opengl`).
+# Hangar ships the software renderer only (0.8 MB smaller).
 opengl = ["slint/renderer-femtovg"]
 
 [dependencies]
@@ -43,6 +44,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_System_DataExchange",
+    "Win32_System_LibraryLoader",
     "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Registry",
@@ -55,8 +57,22 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+# As src-tauri's. Fat LTO: 1.1 MB smaller than thin, same frame times. opt-level "s" for the
+# generated UI code would save 4 MB more, but resizing gets 20-40 % slower per frame.
 [profile.release]
-lto = "thin"
+lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# Debug builds: the dependencies (Slint's software renderer above all) are optimized, so a
+# debug build draws and resizes at close to release speed (unoptimized, a 1320 x 820 frame
+# took ~100 ms); the app's own code stays unoptimized and quick to rebuild.
+[profile.dev.package."*"]
+opt-level = 3
+
+# Slint's software renderer with one change: glyph coverage goes through Chrome's text gamma and
+# contrast (Skia's mask gamma), so light text on dark backgrounds has the browser's weight.
+# vendor/i-slint-renderer-software/HANGAR-PATCH.md says what changed and how to update it.
+[patch.crates-io]
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }

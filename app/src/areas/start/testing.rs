@@ -13,7 +13,6 @@
 //!                                  download, then "Installing", and it stays there
 //!   HANGAR_TEST_JOBS=1 | done      two running jobs (a cancellable clone, a fetch); `done`:
 //!                                  they finish 1.2 s after the start
-//!   HANGAR_TEST_ABOUT=1            the About tab in a stand-in Settings dialog
 //!   HANGAR_TEST_OPEN=...           open a dialog or act after the start (see open_dialog)
 //!   HANGAR_TEST_SCREEN=blocker | error | splash   EnvBlocker, StartError, or stay on Splash
 
@@ -187,8 +186,8 @@ pub fn screen(ctx: &Rc<Ctx>) {
 
 /// HANGAR_TEST_OPEN: open a dialog once the window is up.
 ///   update, update-install (and press "Restart and update"), close, setup:<folder>,
-///   consider:<folder> (the landing page's setup card), about-installed (the installed
-///   release's notes), about-check (press "Check for updates")
+///   consider:<folder> (the landing page's setup card), about (Settings > About),
+///   about-installed (with the installed release's notes), about-check (press "Check for updates")
 pub fn open_dialog(ctx: &Rc<Ctx>) {
     let Some(what) = var("HANGAR_TEST_OPEN") else { return };
     let c = Rc::downgrade(ctx);
@@ -203,8 +202,21 @@ pub fn open_dialog(ctx: &Rc<Ctx>) {
                 app.global::<UpdateApi>().invoke_install();
             }
             "close" => ctx.request_close(),
-            "about-installed" => app.global::<crate::ui::AboutApi>().set_shown("installed".into()),
-            "about-check" => app.global::<crate::ui::AboutApi>().invoke_check(),
+            // Settings > About (it resets its state when it mounts, so act a moment later)
+            "about" | "about-installed" | "about-check" => {
+                g.invoke_open_settings("about".into());
+                let weak = app.as_weak();
+                let what = what.clone();
+                slint::Timer::single_shot(Duration::from_millis(150), move || {
+                    let Some(app) = weak.upgrade() else { return };
+                    let api = app.global::<crate::ui::AboutApi>();
+                    match what.as_str() {
+                        "about-installed" => api.set_shown("installed".into()),
+                        "about-check" => api.invoke_check(),
+                        _ => {}
+                    }
+                });
+            }
             _ => {
                 if let Some(path) = what.strip_prefix("setup:") {
                     let insp = ctx.hangar().inspect_folder(path);

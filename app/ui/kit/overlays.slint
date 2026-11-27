@@ -5,6 +5,12 @@
 // reaches what was clicked. Here Rust (src/shell/overlay.rs) watches presses before Slint
 // handles them and bumps `Overlay.menu-outside` / `Overlay.popover-outside` when the press is
 // outside the published rectangles; the press then goes on to whatever is under it.
+//
+// Closing animations (a change from React, where all of these unmount at once): dialogs, menus,
+// popovers and toasts are drawn from a model of their instances (`[Layer]`, kept by
+// src/shell/layers.rs), so the one that closed can stay `closing` while its entrance plays
+// backwards. Its state has already changed; it takes no input (any press, wheel or key drops
+// the closing instances before Slint handles it).
 import { Theme, Ease } from "../theme.slint";
 import { Preview, FocusState, TipState, TipTrigger, Shadow, Specular, FocusOutline, Heading } from "base.slint";
 import { Icon, Spinner } from "icon.slint";
@@ -34,16 +40,37 @@ export global Overlay {
     // Window size (set by the shell).
     in-out property <length> window-width: 1000px;
     in-out property <length> window-height: 800px;
+    // A closing menu or popover that had the keyboard focus gives it back to the window
+    // (Rust: the window's focus-window()), as a browser does when the focused element goes.
+    callback release-focus();
+}
+
+// One instance of a floating layer (src/shell/layers.rs): the open one, or one that has closed
+// and is animating out. Draw the layer with `for l in Api.layers: Thing { closing: l.closing; }`.
+export struct Layer {
+    id: int,
+    closing: bool,
+    // Dialogs: one closed as another opened (Add project's "Create one" opening Settings). The
+    // backdrop passes from one to the other: the open one's starts at full, the closing one's
+    // goes at once. Their panels still animate.
+    handover: bool,
 }
 
 // Runs `mount` styles: `shown` goes 0 -> 1 right after the element appears, so CSS
 // keyframe-on-mount animations (modal-in, pop-in, toast-in, tip-in) can be bindings on it.
+// `closing` sends it back to 0 in `exit-duration` on Ease.exit (from wherever it is, so a
+// layer that closes while it's still coming in turns round smoothly).
 component Mount {
     in property <duration> duration;
     in property <easing> easing: Ease.spring;
-    out property <float> shown: root.mounted ? 1 : 0;
+    in property <bool> closing;
+    in property <duration> exit-duration;
+    out property <float> shown: root.mounted && !root.closing ? 1 : 0;
     property <bool> mounted;
-    animate shown { duration: root.duration; easing: root.easing; }
+    animate shown {
+        duration: root.closing ? root.exit-duration : root.duration;
+        easing: root.closing ? Ease.exit : root.easing;
+    }
     Timer {
         interval: 1ms;
         running: !root.mounted;
@@ -61,16 +88,22 @@ export struct ToastData {
     id: int,
     kind: ToastKind,
     text: string,
+    // Dismissed: animating out (src/shell/toasts.rs removes it after Theme.exit-toast).
+    leaving: bool,
 }
 
 // One .toast: elevated card with a coloured 3 px left stripe, icon, text and a dismiss ×.
 export component Toast {
     in property <ToastKind> kind;
     in property <string> text;
+    // Dismissed: toast-in backwards (falls 8 px and fades).
+    in property <bool> closing;
     callback dismiss();
     property <color> stripe: root.kind == ToastKind.ok ? Theme.ok : root.kind == ToastKind.error ? Theme.danger : Theme.accent;
     mount := Mount {
         duration: Theme.d170;
+        closing: root.closing;
+        exit-duration: Theme.exit-toast;
     }
     min-width: body.min-width;
     preferred-width: body.preferred-width;
@@ -109,19 +142,32 @@ export component Toast {
             background: root.stripe;
         }
     }
+    // The font's natural line from ten of them: Slint spaces every line (the first included) by
+    // natural x line-height-factor, half-leading included as in CSS, so no padding is needed.
+    // (in a zero-size box: the probe's own height would become the component's)
+    Rectangle {
+        width: 0;
+        height: 0;
+        lines-probe := Text {
+            width: 0;
+            height: 0;
+            visible: false;
+            text: "H\nH\nH\nH\nH\nH\nH\nH\nH\nH";
+            font-size: 12.5px;
+        }
+    }
     body := HorizontalLayout {
         y: root.rise;
         width: root.width;
         height: root.height;
         padding-left: 3px + 14px;
         padding-right: 1px + 12px;
-        // + the half-leading of line-height 1.45 at 12.5px
-        padding-top: 1px + 11px + 12.5px * Theme.half-leading-145;
-        padding-bottom: 1px + 11px + 12.5px * Theme.half-leading-145;
+        padding-top: 1px + 11px;
+        padding-bottom: 1px + 11px;
         spacing: 10px;
         VerticalLayout {
             alignment: start;
-            padding-top: 2px - 12.5px * Theme.half-leading-145;
+            padding-top: 2px;
             Icon {
                 source: root.kind == ToastKind.ok ? Icons.circle-check : root.kind == ToastKind.error ? Icons.circle-x : Icons.info;
                 size: 16px;
@@ -134,7 +180,8 @@ export component Toast {
             font-size: 12.5px;
             color: Theme.text;
             wrap: word-wrap;
-            line-height-factor: Theme.lh-145;
+            // line-height 1.45
+            line-height-factor: 12.5px * 1.45 / max(0.1px, lines-probe.preferred-height / 10);
             vertical-alignment: top;
         }
         VerticalLayout {
@@ -158,7 +205,9 @@ export component Toast {
                 x-ta := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     clicked => {
-                        root.dismiss();
+                        if !root.closing {
+                            root.dismiss();
+                        }
                     }
                 }
             }
@@ -181,6 +230,7 @@ export component ToastStack {
         for t in root.items: Toast {
             kind: t.kind;
             text: t.text;
+            closing: t.leaving;
             dismiss => {
                 root.dismiss(t.id);
             }
@@ -200,6 +250,7 @@ export component ToastStack {
 //   }
 // Escape and a press on the backdrop close it unless `locked`; while locked the × is disabled
 // with "Wait for it to finish, or cancel it". It takes keyboard focus when it opens.
+// `closing` (the layer's model row, see Layer) plays modal-in backwards and fades the backdrop.
 // Instantiate it with the window's size: `Modal { width: ..; }` sets the dialog width, and the
 // modal itself fills its parent (give it x: 0; y: 0 and the window's width / height via
 // `area-width` / `area-height`).
@@ -209,6 +260,10 @@ export component Modal {
     // Fixed height (dialogs whose content changes: tabs, loading lists).
     in property <bool> tall;
     in property <bool> locked;
+    // Closed: animating out (it can't close again).
+    in property <bool> closing;
+    // The backdrop passes from or to another dialog (see Layer).
+    in property <bool> handover;
     // The area it covers (the window).
     in property <length> area-width: Overlay.window-width;
     in property <length> area-height: Overlay.window-height;
@@ -225,9 +280,13 @@ export component Modal {
     backdrop-mount := Mount {
         duration: Theme.d120;
         easing: Ease.out;
+        closing: root.closing;
+        exit-duration: Theme.exit-modal;
     }
     dialog-mount := Mount {
         duration: Theme.d160;
+        closing: root.closing;
+        exit-duration: Theme.exit-modal;
     }
     width: root.area-width;
     height: root.area-height;
@@ -239,7 +298,7 @@ export component Modal {
     fs := FocusScope {
         key-pressed(e) => {
             if e.text == Key.Escape {
-                if !root.locked {
+                if !root.locked && !root.closing {
                     root.close();
                 }
                 return accept;
@@ -249,16 +308,18 @@ export component Modal {
         // .backdrop (fade-in 120 ms). backdrop-filter: blur(4px) is not reproduced.
         Rectangle {
             background: Theme.backdrop;
-            opacity: backdrop-mount.shown;
+            // (handed over: at full while open, gone once closing; see Layer)
+            opacity: root.handover ? (root.closing ? 0 : 1) : backdrop-mount.shown;
             TouchArea {
                 pointer-event(e) => {
-                    if e.kind == PointerEventKind.down && !root.locked {
+                    if e.kind == PointerEventKind.down && !root.locked && !root.closing {
                         root.close();
                     }
                 }
             }
         }
-        // .modal (modal-in 160 ms spring: rises 6 px and fades in)
+        // .modal (modal-in 160 ms spring: rises 6 px and fades in; closing, it sinks 6 px and
+        // fades out in 140 ms)
         dialog := Rectangle {
             x: (root.width - root.dlg-w) / 2;
             y: (root.height - root.dlg-h) / 2 + (1 - dialog-mount.shown) * 6px;
@@ -505,19 +566,31 @@ export struct MenuEntry {
 
 // .ctx at window position (x, y), kept 8 px inside the window. Closes (calls `closed`) on a
 // press outside it, Escape, window blur or resize; picking an item calls `closed` and then
-// `activated(id)`. Show it with `if open: ContextMenu { ... closed => { open = false; } }`.
+// `activated(id)`. Show it from a layer model (see Layer):
+// `for l in layers: ContextMenu { closing: l.closing; closed => { close(l.id); } }`.
+// Closing, it plays pop-in backwards and does nothing else.
 export component ContextMenu {
     in property <length> at-x;
     in property <length> at-y;
     in property <[MenuEntry]> items;
+    in property <bool> closing;
     callback activated(string);
     callback closed();
     property <int> outside: Overlay.menu-outside;
     changed outside => {
-        root.closed();
+        if !root.closing {
+            root.closed();
+        }
+    }
+    changed closing => {
+        if root.closing && fs.has-focus {
+            Overlay.release-focus();
+        }
     }
     mount := Mount {
         duration: Theme.d110;
+        closing: root.closing;
+        exit-duration: Theme.exit-pop;
     }
     property <length> w: clamp(col.preferred-width, 204px, 280px);
     property <length> h: col.preferred-height;
@@ -535,9 +608,14 @@ export component ContextMenu {
         fs.focus();
     }
     changed h => {
-        Overlay.menu-rect = { x: root.px, y: root.py, width: root.w, height: root.h };
+        if !root.closing {
+            Overlay.menu-rect = { x: root.px, y: root.py, width: root.w, height: root.h };
+        }
     }
     function pick(id: string) {
+        if root.closing {
+            return;
+        }
         Overlay.menu-open = false;
         root.closed();
         root.activated(id);
@@ -545,8 +623,10 @@ export component ContextMenu {
     fs := FocusScope {
         key-pressed(e) => {
             if e.text == Key.Escape {
-                Overlay.menu-open = false;
-                root.closed();
+                if !root.closing {
+                    Overlay.menu-open = false;
+                    root.closed();
+                }
                 return accept;
             }
             reject
@@ -626,7 +706,8 @@ export component ContextMenu {
 
 // A floating panel like .ws-pop: elevated, strong border, 12 px radius, lg shadow, pop-in
 // 140 ms. Place it at window coordinates. A press outside it and outside `anchor` (the
-// control that opened it) calls `dismissed`.
+// control that opened it) calls `dismissed`. `closing` (its layer row, see Layer) plays pop-in
+// backwards; a closing popover doesn't dismiss again.
 export component Popover {
     in property <length> at-x;
     in property <length> at-y;
@@ -634,13 +715,18 @@ export component Popover {
     in property <length> panel-height: body.preferred-height;
     in property <Rect> anchor;
     in property <length> radius: Theme.r-lg;
+    in property <bool> closing;
     callback dismissed();
     property <int> outside: Overlay.popover-outside;
     changed outside => {
-        root.dismissed();
+        if !root.closing {
+            root.dismissed();
+        }
     }
     mount := Mount {
         duration: Theme.d140;
+        closing: root.closing;
+        exit-duration: Theme.exit-pop;
     }
     x: root.at-x;
     y: root.at-y + (1 - mount.shown) * -4px;
@@ -653,7 +739,9 @@ export component Popover {
         Overlay.popover-open = true;
     }
     changed panel-height => {
-        Overlay.popover-rect = { x: root.at-x, y: root.at-y, width: root.panel-width, height: root.panel-height };
+        if !root.closing {
+            Overlay.popover-rect = { x: root.at-x, y: root.at-y, width: root.panel-width, height: root.panel-height };
+        }
     }
     Shadow {
         width: root.width;
@@ -694,9 +782,13 @@ export component TooltipBox {
     in property <length> anchor-x;
     in property <length> anchor-y;
     in property <bool> above;
+    // Hidden: tip-in backwards.
+    in property <bool> closing;
     mount := Mount {
         duration: Theme.d110;
         easing: Ease.out;
+        closing: root.closing;
+        exit-duration: Theme.exit-tip;
     }
     property <length> w: min(320px, label.preferred-width + 22px);
     property <length> h: label.preferred-height + 14px;
@@ -731,13 +823,34 @@ export component TooltipBox {
 }
 
 // The themed tooltip (Tooltips.tsx), drawn from TipState. Put one at the very end of the
-// window, sized to it.
+// window, sized to it. When it hides it fades out (Theme.exit-tip) where it was: TipState keeps
+// the text and anchor until the next tip, which comes 380 ms later at the soonest. A tooltip
+// takes no input, so it needs no layer model; a press, key or wheel still hides it at once
+// (src/shell/overlay.rs bumps `cut`).
 export component TooltipLayer {
-    if TipState.shown: TooltipBox {
+    property <float> life: TipState.shown ? 1 : 0;
+    animate life { duration: TipState.shown ? 0ms : Theme.exit-tip; }
+    // Hidden by a press, key or wheel: no fade.
+    property <int> dismissed: TipState.dismissed;
+    property <bool> cut;
+    changed dismissed => {
+        if !TipState.shown {
+            self.cut = true;
+        }
+    }
+    property <bool> shown: TipState.shown;
+    changed shown => {
+        if self.shown {
+            self.cut = false;
+        }
+    }
+    // (`life` first: read only when the tip is hidden, it wouldn't follow it up to 1)
+    if (root.life > 0 && !root.cut) || TipState.shown: TooltipBox {
         text: TipState.text;
         anchor-x: TipState.x;
         anchor-y: TipState.y;
         above: TipState.above;
+        closing: !TipState.shown;
     }
 }
 

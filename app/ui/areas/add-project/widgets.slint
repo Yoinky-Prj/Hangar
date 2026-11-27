@@ -107,6 +107,38 @@ export component HintBlock {
     }
 }
 
+// A .hint whose wording follows an option (History: Full / Latest commit only). Both wordings
+// share one grid cell and only `text` is drawn, so the field keeps the taller one's height at
+// any width and nothing below moves when the option changes. (React lets the dialog jump; kept
+// steady on purpose, at the user's request.)
+export component SwapHint {
+    in property <string> text;
+    // the other wording, laid out but not drawn
+    in property <string> other;
+    in property <color> color: Theme.text-secondary;
+    GridLayout {
+        Text {
+            row: 0;
+            col: 0;
+            text: root.text;
+            font-size: 12px;
+            color: root.color;
+            wrap: word-wrap;
+            vertical-alignment: top;
+            line-height-factor: Theme.lh-150;
+        }
+        Text {
+            row: 0;
+            col: 0;
+            visible: false;
+            text: root.other;
+            font-size: 12px;
+            wrap: word-wrap;
+            line-height-factor: Theme.lh-150;
+        }
+    }
+}
+
 // .field in a .form-panel: the 12px / 600 label in its 17.4 px line box, 5 px above the
 // control. (The panel's 8 px between fields is the caller's.)
 export component Fld {

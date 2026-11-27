@@ -308,6 +308,9 @@ component AddButton {
 export component WorkspaceSwitcherPopover {
     in property <length> window-width;
     in property <length> window-height;
+    // Its layer row (src/shell/layers.rs): animating out, and which instance it is.
+    in property <bool> closing;
+    in property <int> layer-id;
     // band: 9 + 32 + 9 + border; foot: border + 5 + 34 + 5
     property <length> band-h: 51px;
     property <length> foot-h: 45px;
@@ -321,8 +324,9 @@ export component WorkspaceSwitcherPopover {
         panel-width: min(420px, root.window-width - 16px);
         panel-height: 2px + root.band-h + root.list-h + root.foot-h;
         anchor: SwitcherApi.anchor;
+        closing: root.closing;
         dismissed => {
-            SwitcherApi.open = false;
+            SwitcherApi.dismiss(root.layer-id);
         }
         // .ws-pop-search
         Rectangle {

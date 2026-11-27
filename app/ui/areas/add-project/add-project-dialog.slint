@@ -9,7 +9,7 @@ import { Theme, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, Modal, Mod
 import { App } from "../../shell/app.slint";
 import { AccountState } from "../../api/types.slint";
 import { AddProjectApi } from "api.slint";
-import { RefreshButton, Line, HintBlock, Fld, FormPanel, SectionPicker, CategoryPicker, OwnerChip, RepoList, BranchInput, CheckLine, KvLine, MonoBlock } from "widgets.slint";
+import { RefreshButton, Line, HintBlock, SwapHint, Fld, FormPanel, SectionPicker, CategoryPicker, OwnerChip, RepoList, BranchInput, CheckLine, KvLine, MonoBlock } from "widgets.slint";
 
 // sharedFields({ clone, namePlaceholder }): project name, Put it in (+ folder name), branch and
 // history, categories, submodules. `show-name` = namePlaceholder !== undefined.
@@ -128,8 +128,12 @@ component SharedFields {
                             value <=> AddProjectApi.history;
                         }
                     }
-                    HintBlock {
-                        text: AddProjectApi.history == "shallow" ? "Just the newest commit of one branch: much smaller for big repos. You can download the full history later." : "Every branch and all of its history.";
+                    // both wordings reserve their room: switching never moves what's below
+                    SwapHint {
+                        property <string> full: "Every branch and all of its history.";
+                        property <string> shallow: "Just the newest commit of one branch: much smaller for big repos. You can download the full history later.";
+                        text: AddProjectApi.history == "shallow" ? self.shallow : self.full;
+                        other: AddProjectApi.history == "shallow" ? self.full : self.shallow;
                     }
                 }
             }
@@ -221,6 +225,12 @@ export component AddProjectDialog inherits Modal {
         esc.focus();
     }
     property <string> tab: AddProjectApi.tab;
+    // Switching tabs destroys the tab that had the focus (the New tab's name field, the URL
+    // box...): the dialog takes it back, as the document does in React, so Esc still closes
+    // it. The new tab's autofocus (a 1 ms timer) moves it on afterwards.
+    changed tab => {
+        esc.focus();
+    }
     property <bool> busy: AddProjectApi.busy;
     // Below the branch field the clone form has 147.5 px to the end of the body's content: the
     // field's hint and margin (31), Categories (48.4), 8, the submodules check (30.1), the
@@ -298,9 +308,6 @@ export component AddProjectDialog inherits Modal {
             if root.tab == "github" && (App.account-state == AccountState.signed-out || App.account-state == AccountState.failed): Callout {
                 icon: Icons.info;
                 VerticalLayout {
-                    // the kit pads for one line's half-leading; these lines have CSS line boxes
-                    padding-top: -12.5px * Theme.half-leading-150;
-                    padding-bottom: -12.5px * Theme.half-leading-150;
                     HorizontalLayout {
                         alignment: start;
                         Line {
@@ -485,8 +492,6 @@ export component AddProjectDialog inherits Modal {
                     tone: "warn";
                     icon: Icons.info;
                     HorizontalLayout {
-                        padding-top: -12.5px * Theme.half-leading-150;
-                        padding-bottom: -12.5px * Theme.half-leading-150;
                         alignment: start;
                         Line {
                             text: "Already in this workspace as ";
@@ -596,8 +601,6 @@ export component AddProjectDialog inherits Modal {
                 Callout {
                     icon: Icons.info;
                     VerticalLayout {
-                        padding-top: -12.5px * Theme.half-leading-150;
-                        padding-bottom: -12.5px * Theme.half-leading-150;
                         HorizontalLayout {
                             alignment: start;
                             Line {

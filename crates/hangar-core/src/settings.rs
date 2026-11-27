@@ -36,10 +36,13 @@ pub fn load(paths: &Paths) -> Settings {
         .unwrap_or_default()
 }
 
-/// Writes the settings and rewrites the jump list from them.
+/// Writes the settings and rewrites the jump list from them (Hangar's own identity only, see
+/// `Paths::is_standard`).
 pub fn save(paths: &Paths, s: &Settings) -> AppResult<()> {
     write_json_atomic(&paths.settings_file()?, s)?;
-    crate::jumplist::refresh(s.workspaces.clone());
+    if paths.is_standard() {
+        crate::jumplist::refresh(s.workspaces.clone());
+    }
     Ok(())
 }
 

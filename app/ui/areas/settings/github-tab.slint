@@ -21,8 +21,7 @@ export component CardTitle {
 }
 
 // <div className="callout danger"><CircleX size={15} /><div>{accountError}</div></div>.
-// The kit's Callout pads its text by the half-leading on top of line-height-factor, which
-// already holds it (2 px taller than CSS), so the settings area draws its own.
+// The settings area draws its own (from before the kit's Callout had CSS's height).
 component ErrorCallout {
     in property <string> text;
     accessible-role: AccessibleRole.text;

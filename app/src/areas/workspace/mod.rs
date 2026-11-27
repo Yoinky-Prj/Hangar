@@ -247,6 +247,7 @@ fn reset(ws: &Rc<Ws>) {
         api.set_sort(Sort::Name);
         api.set_selected("".into());
         api.set_menu_open(false);
+        crate::shell::layers::close(&api.get_menu_layers(), None, 0);
         api.set_detail(ui::DetailKind::Summary);
         api.set_loading(true);
         api.set_bulk_kind("".into());
@@ -623,6 +624,36 @@ fn list_key(ws: &Rc<Ws>, key: &str) {
 
 // ---------------------------------------------------------------- install
 
+/// CSS `overflow-wrap: anywhere` for monospaced text, `cols` characters a line: each line breaks
+/// after its last hyphen or space (Chrome's own break opportunities), and anywhere only when it
+/// has none. Lines are joined with newlines.
+pub(crate) fn wrap_anywhere(text: &str, cols: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut lines: Vec<String> = Vec::new();
+    let mut start = 0;
+    while chars.len() - start > cols {
+        let end = start + cols;
+        // a break after a hyphen or a space inside this line (a space is dropped at the break)
+        let at = (start + 1..=end).rev().find(|&i| chars[i - 1] == '-' || chars[i] == ' ');
+        match at {
+            Some(i) if chars[i] == ' ' => {
+                lines.push(chars[start..i].iter().collect());
+                start = i + 1;
+            }
+            Some(i) => {
+                lines.push(chars[start..i].iter().collect());
+                start = i;
+            }
+            None => {
+                lines.push(chars[start..end].iter().collect());
+                start = end;
+            }
+        }
+    }
+    lines.push(chars[start..].iter().collect());
+    lines.join("\n")
+}
+
 pub fn install(ctx: &Rc<Ctx>) {
     let Some(app) = ctx.app() else { return };
     let api = app.global::<WorkspaceApi>();
@@ -638,6 +669,11 @@ pub fn install(ctx: &Rc<Ctx>) {
 
     let w = ws.clone();
     api.on_refresh(move || refresh(&w));
+    api.on_wrap_anywhere(|t, cols| wrap_anywhere(&t, cols.max(1) as usize).into());
+    api.on_words(|t| {
+        let words: Vec<slint::SharedString> = t.split_whitespace().map(Into::into).collect();
+        slint::ModelRc::new(slint::VecModel::from(words))
+    });
     // Repos change while you work elsewhere: refresh when the window regains focus.
     let w = ws.clone();
     api.on_window_focused(move || {
@@ -735,4 +771,21 @@ pub fn install(ctx: &Rc<Ctx>) {
 
     // ---- the row's context menu ----
     menu::install(ctx, &ws);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::wrap_anywhere;
+
+    #[test]
+    fn wraps_like_chrome() {
+        // the lines WebView2 drew for this remote in a 30-character column
+        let url = "C:/Users/Yoink/AppData/Local/Temp/claude/ba3c586fcea5dd02/81840cba-1a5c-4348-b101-19b62b5c407f/scratchpad/remotes/dirty-repo.git";
+        assert_eq!(
+            wrap_anywhere(url, 30),
+            "C:/Users/Yoink/AppData/Local/T\nemp/claude/ba3c586fcea5dd02/81\n840cba-1a5c-4348-b101-\n19b62b5c407f/scratchpad/remote\ns/dirty-repo.git"
+        );
+        assert_eq!(wrap_anywhere("short", 30), "short");
+        assert_eq!(wrap_anywhere("ab cd ef", 5), "ab cd\nef");
+    }
 }

@@ -9,6 +9,7 @@ use slint::{ComponentHandle, Model};
 
 use crate::convert;
 use crate::shell::Ctx;
+use crate::shell::layers::{self, Exit};
 use crate::ui::{App, AppWindow, SwitcherApi, WorkspaceSummary};
 
 
@@ -33,9 +34,27 @@ fn blocked_by_job(ctx: &Ctx) -> bool {
     true
 }
 
+/// The popover opens or closes (closing, it animates out: src/shell/layers.rs).
+fn set_open(app: &AppWindow, open: bool) {
+    let api = app.global::<SwitcherApi>();
+    api.set_open(open);
+    layers::show(app, &api.get_layers(), open, Exit::Pop);
+}
+
 pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
     let api = app.global::<SwitcherApi>();
     let list: Rc<RefCell<Vec<core::workspace::WorkspaceSummary>>> = Rc::default();
+
+    // A press outside it (its Popover's `dismissed`), from the instance that's open.
+    let weak = app.as_weak();
+    api.on_dismiss(move |id| {
+        if let Some(app) = weak.upgrade() {
+            let api = app.global::<SwitcherApi>();
+            if layers::close(&api.get_layers(), Some(id), Exit::Pop.ms(&app)) {
+                api.set_open(false);
+            }
+        }
+    });
 
     let c = Rc::downgrade(ctx);
     let l = list.clone();
@@ -44,14 +63,14 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
         let Some(app) = ctx.app() else { return };
         let api = app.global::<SwitcherApi>();
         if api.get_open() {
-            api.set_open(false);
+            set_open(&app, false);
             return;
         }
         // useEffect([isOpen]): a fresh query and cursor, then the list.
         api.set_query("".into());
         api.set_cursor(0);
         api.set_list_loaded(false);
-        api.set_open(true);
+        set_open(&app, true);
         let l = l.clone();
         let c = Rc::downgrade(&ctx);
         ctx.bridge.blocking(
@@ -100,7 +119,7 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
         let Some(w) = api.get_shown().row_data(i.max(0) as usize) else { return };
         let root = ctx.workspace().map(|w| w.root).unwrap_or_default();
         if convert::same_path(&w.path, &root) {
-            api.set_open(false);
+            set_open(&app, false);
             return;
         }
         if !w.exists {
@@ -114,7 +133,7 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
         if blocked_by_job(&ctx) {
             return;
         }
-        api.set_open(false);
+        set_open(&app, false);
         if w.is_workspace {
             ctx.open_workspace(&w.path);
         } else {
@@ -128,7 +147,7 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
         if blocked_by_job(&ctx) {
             return;
         }
-        app.global::<SwitcherApi>().set_open(false);
+        set_open(&app, false);
         let c2 = Rc::downgrade(&ctx);
         crate::platform::pick_folder(&ctx.bridge, &app, "Choose a workspace folder, or a folder to turn into one", move |dir| {
             let (Some(ctx), Some(dir)) = (c2.upgrade(), dir) else { return };

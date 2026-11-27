@@ -324,9 +324,15 @@ export component BranchesSection {
             spacing: 8px;
             min-height: 27px;
             padding-bottom: 8px;
-            SecTitle {
-                text: "BRANCHES";
+            // align-items: center in the 27 px head: the title's 15.95 px line box 5.5 px down
+            // (a fixed-height child of a HorizontalLayout would sit at the top)
+            VerticalLayout {
+                alignment: start;
+                padding-top: (27px - 11px * 1.45) / 2;
                 horizontal-stretch: 1;
+                SecTitle {
+                    text: "BRANCHES";
+                }
             }
             Button {
                 text: "New branch";

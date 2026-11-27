@@ -6,7 +6,7 @@
 // Slint can't filter, search or join arrays, so everything React derives from `projects`,
 // `statuses`, `subs` and `expanded` arrives here precomputed by Rust (rows, counts, the right
 // panel's view), and the text that needs util.ts (relTime, shortPath, fmtDate) too.
-import { MenuEntry } from "../../kit/kit.slint";
+import { MenuEntry, Layer } from "../../kit/kit.slint";
 import { Section, ProjectEntry, GitStatus, StatusState, SubmoduleInfo, Category, BranchList, LocalBranch, RemoteBranch } from "../../api/types.slint";
 
 // Sidebar.tsx View: { kind: "all" } | { kind: "section", section } | { kind: "category", id }
@@ -175,6 +175,10 @@ export global WorkspaceApi {
     in-out property <length> menu-x;
     in-out property <length> menu-y;
     in-out property <[MenuEntry]> menu-items;
+    // The menu's instances (src/shell/layers.rs): the open one and one still animating out.
+    in-out property <[Layer]> menu-layers;
+    // The menu closed itself (Escape, a press outside, a pick): instance `id`.
+    callback close-menu(int);
 
     // toolFound(env, "VS Code" | "Terminal")
     in-out property <bool> has-vscode;
@@ -189,6 +193,11 @@ export global WorkspaceApi {
     in-out property <string> avatar-for;
     callback load-avatar(string);
 
+    // A commit summary split into words, to wrap at spaces on CSS's line boxes.
+    pure callback words(string) -> [string];
+    // Monospaced text broken into lines of `cols` characters as CSS's overflow-wrap: anywhere
+    // does: after the line's last hyphen, else at the limit.
+    pure callback wrap-anywhere(string, int) -> string;
     // ---- callbacks (WorkspaceScreen handlers) ----
     callback refresh();
     // App.projects or App.ws.config changed: another area added a project (Add project's

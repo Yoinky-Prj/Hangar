@@ -194,6 +194,8 @@ component PickerField {
 // from `top-edge` to `bottom-edge` (window coordinates). It opens 6 px under the swatch, left
 // edges together, and above it when the dialog has no room below and more above.
 export component ColorPicker {
+    // Its layer row (src/shell/layers.rs): closed, animating out; it does nothing else.
+    in property <bool> closing;
     in property <length> origin-x;
     in property <length> origin-y;
     in property <length> top-edge;
@@ -239,7 +241,9 @@ export component ColorPicker {
         }
     }
     function publish() {
-        Overlay.popover-rect = { x: root.absolute-position.x, y: root.absolute-position.y, width: root.w, height: root.h };
+        if !root.closing {
+            Overlay.popover-rect = { x: root.absolute-position.x, y: root.absolute-position.y, width: root.w, height: root.h };
+        }
     }
     x: root.anchor.x - root.origin-x;
     y: (root.flip ? root.anchor.y - 6px - root.h : root.below) - root.origin-y;
@@ -260,12 +264,18 @@ export component ColorPicker {
     // a press outside it and its swatch
     property <int> outside: Overlay.popover-outside;
     changed outside => {
-        SettingsApi.picker-outside(root.outside);
+        if !root.closing {
+            SettingsApi.picker-outside(root.outside);
+        }
     }
-    // entrance: fade in and rise 4 px (the kit popover's), towards the swatch when flipped
+    // entrance: fade in and rise 4 px (the kit popover's), towards the swatch when flipped;
+    // closing, the same backwards in Theme.exit-pop
     property <bool> mounted;
-    property <float> shown: root.mounted ? 1 : 0;
-    animate shown { duration: Theme.d160; easing: Ease.spring; }
+    property <float> shown: root.mounted && !root.closing ? 1 : 0;
+    animate shown {
+        duration: root.closing ? Theme.exit-pop : Theme.d160;
+        easing: root.closing ? Ease.exit : Ease.spring;
+    }
     Timer {
         interval: 1ms;
         running: !root.mounted;
@@ -278,6 +288,9 @@ export component ColorPicker {
         y: (1 - root.shown) * (root.flip ? -4px : 4px);
         opacity: root.shown;
         key-pressed(e) => {
+            if root.closing {
+                return reject;
+            }
             if e.text == Key.Escape {
                 SettingsApi.picker-escape();
                 return accept;
@@ -507,7 +520,9 @@ export component ColorPicker {
                 SettingsApi.picker-field(0, t)
             }
             blurred => {
-                SettingsApi.picker-field-blur(0);
+                if !root.closing {
+                    SettingsApi.picker-field-blur(0);
+                }
             }
             accepted => {
                 SettingsApi.picker-close(true);
@@ -525,7 +540,9 @@ export component ColorPicker {
                 SettingsApi.picker-field(1, t)
             }
             blurred => {
-                SettingsApi.picker-field-blur(1);
+                if !root.closing {
+                    SettingsApi.picker-field-blur(1);
+                }
             }
             accepted => {
                 SettingsApi.picker-close(true);
@@ -543,7 +560,9 @@ export component ColorPicker {
                 SettingsApi.picker-field(2, t)
             }
             blurred => {
-                SettingsApi.picker-field-blur(2);
+                if !root.closing {
+                    SettingsApi.picker-field-blur(2);
+                }
             }
             accepted => {
                 SettingsApi.picker-close(true);

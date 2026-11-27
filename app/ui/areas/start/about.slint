@@ -1,6 +1,6 @@
 // Update.tsx AboutTab (Settings > About): version, update check, release notes. The settings
 // dialog hosts it in its pane (.settings-pane: padding 18 14 24 22, scrolls); its state is
-// AboutApi, the status App.update. AboutPreview stands in for the dialog in debug builds.
+// AboutApi, the status App.update.
 import { Theme, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, Pill, Segmented, Callout, Shadow, Specular, Modal, ModalBody, ScrollArea } from "../../kit/kit.slint";
 import { App } from "../../shell/app.slint";
 import { AboutApi, StartUtil } from "api.slint";
@@ -262,53 +262,6 @@ export component AboutTab {
                     tone: "danger";
                     text: AboutApi.error;
                 }
-            }
-        }
-    }
-}
-
-// Debug builds only: a stand-in for SettingsDialog (780 px, tall, flush; the 186 px section
-// nav left empty) with the About tab in its pane, so the tab can be compared with the React
-// Settings > About before the settings area hosts it.
-export component AboutPreview inherits Modal {
-    title: "Settings";
-    dialog-width: 780px;
-    tall: true;
-    close => {
-        AboutApi.preview = false;
-    }
-    // the tall dialog's height, less its border and the 55 px head
-    property <length> body-h: (root.area-height <= 620px ? root.area-height - 28px : min(748px, root.area-height - 36px)) - 2px - 55px;
-    ModalBody {
-        flush: true;
-        HorizontalLayout {
-            height: root.body-h;
-            // .settings-nav (border-right, a hint of the sunken colour)
-            Rectangle {
-                width: 186px;
-                background: Theme.bg-sunken.with-alpha(0.45);
-                Rectangle {
-                    x: parent.width - 1px;
-                    width: 1px;
-                    background: Theme.border;
-                }
-            }
-            // .settings-pane: padding 18 14 24 22 (14 12 18 20 when short), scrollbar-gutter
-            pane := ScrollArea {
-                horizontal-stretch: 1;
-                property <bool> short: root.area-height <= 600px;
-                content-height: tab.preferred-height + (self.short ? 32px : 42px);
-                tab := AboutTab {
-                    x: pane.short ? 20px : 22px;
-                    y: pane.short ? 14px : 18px;
-                    width: pane.inner-width - (pane.short ? 32px : 36px);
-                    height: self.preferred-height;
-                    short: pane.short;
-                }
-            }
-            // .modal-body keeps its scrollbar gutter (scrollbar-gutter: stable) even when flush
-            Rectangle {
-                width: 8px;
             }
         }
     }

@@ -120,7 +120,7 @@ pub(super) fn install(ctx: &Rc<Ctx>, app: &AppWindow, state: &Rc<State>) {
                             api.set_token_input("".into());
                         }
                         let login = a.login.clone();
-                        ctx.set_account(Some(Some(a)), None);
+                        ctx.replace_account(Some(a));
                         ctx.toast(ToastKind::Ok, format!("Signed in to GitHub as {login}."));
                     }
                     Err(e) => ctx.toast_error(e),
@@ -138,7 +138,7 @@ pub(super) fn install(ctx: &Rc<Ctx>, app: &AppWindow, state: &Rc<State>) {
         let Some(ctx) = c.upgrade() else { return };
         match ctx.hangar().github_sign_out() {
             Ok(()) => {
-                ctx.set_account(Some(None), None);
+                ctx.replace_account(None);
                 ctx.toast(ToastKind::Ok, "Signed out of GitHub. The token was removed from this computer.");
             }
             Err(e) => ctx.toast_error(e),
@@ -193,7 +193,7 @@ fn poll(ctx: &Rc<Ctx>, state: &Rc<State>, device_code: String, interval: u64) {
                     Ok(PollResult::Done { account }) => {
                         stop_polling(&app, &st);
                         let login = account.login.clone();
-                        ctx.set_account(Some(Some(account)), None);
+                        ctx.replace_account(Some(account));
                         ctx.toast(ToastKind::Ok, format!("Signed in to GitHub as {login}."));
                     }
                     Ok(r) => {

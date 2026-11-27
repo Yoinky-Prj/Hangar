@@ -145,10 +145,12 @@ export global Theme {
     // it (500 and 600 look the same in the app), while Slint would interpolate a true 500,
     // which looks too light. Use this wherever the CSS says 500; 300 / 400 / 600 / 700 match.
     out property <int> medium: 600;
-    // CSS line-height as Slint line-height-factor. Segoe UI Variable's natural line is
-    // 1.34 em in Slint (measured), so 1.45 -> 1.082, 1.5 -> 1.119, 1.4 -> 1.045. The factor
-    // only spaces lines apart: CSS also puts half the leading above the first line and below
-    // the last, so pad wrapped text by `half-leading-*` (x font size) to get the same height.
+    // CSS line-height as Slint line-height-factor for Segoe UI Variable, whose natural line is
+    // about 1.34 em in Slint: 1.45 -> 1.082, 1.5 -> 1.119, 1.4 -> 1.045. Slint 1.19 makes every
+    // line, the first and last included, natural x factor high with the glyphs centred, as CSS
+    // does, so don't pad text by `half-leading-*` on top (that counts it twice). Other fonts
+    // (Cascadia Mono's natural line is ~1.16 em) need their own factor: measure it with a
+    // hidden ten-line probe (KvText in areas/workspace/common.slint, the kit's Callout).
     out property <float> lh-145: 1.082;
     out property <float> lh-150: 1.119;
     out property <float> lh-140: 1.045;
@@ -172,6 +174,13 @@ export global Theme {
     out property <duration> d160: reduce-motion ? 0ms : 160ms;
     out property <duration> d170: reduce-motion ? 0ms : 170ms;
     out property <bool> motion: !reduce-motion;
+    // Closing animations (not in React, where floating UI unmounts at once): the entrance
+    // played backwards, shorter, on Ease.exit (src/shell/layers.rs keeps the closing instance
+    // this long). 0 with reduce-motion: the layer goes at once.
+    out property <duration> exit-modal: reduce-motion ? 0ms : 140ms;
+    out property <duration> exit-toast: reduce-motion ? 0ms : 120ms;
+    out property <duration> exit-pop: reduce-motion ? 0ms : 100ms;
+    out property <duration> exit-tip: reduce-motion ? 0ms : 80ms;
 
     // ---- values the CSS computes with color-mix() ----
     // .btn:hover border: color-mix(in srgb, var(--text) 24%, transparent)
@@ -208,6 +217,8 @@ export global Theme {
 export global Ease {
     out property <easing> out: cubic-bezier(0.2, 0, 0, 1);
     out property <easing> spring: cubic-bezier(0.16, 1, 0.3, 1);
+    // Closing animations: accelerate away, no overshoot (Material's standard accelerate).
+    out property <easing> exit: cubic-bezier(0.4, 0, 1, 1);
     // CSS `ease-in-out` (progress-slide) and `ease-out` keywords
     out property <easing> css-ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
     out property <easing> css-ease: cubic-bezier(0.25, 0.1, 0.25, 1);

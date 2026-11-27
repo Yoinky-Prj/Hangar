@@ -1,10 +1,9 @@
 // SettingsDialog.tsx: a 780 px tall, flush modal with a section nav on the left
 // (.settings-nav) and the tab's pane on the right (.settings-pane).
 import { Theme, Icons, Icon, Pill, Modal, ModalBody, ScrollArea, Heading, Hint, Button, FocusState, FocusOutline, TipTrigger, Overlay } from "../../kit/kit.slint";
-import { AboutSlint } from "std-widgets.slint";
 import { App } from "../../shell/app.slint";
 import { AccountState, ProjectEntry, WorkspaceView } from "../../api/types.slint";
-import { StubNote } from "../../shell/stub.slint";
+import { AboutTab } from "../start/about.slint";
 import { SettingsApi } from "api.slint";
 import { GitHubTab } from "github-tab.slint";
 import { CategoriesTab } from "categories-tab.slint";
@@ -161,41 +160,6 @@ component NavPill {
     }
 }
 
-// AboutTab (Update.tsx): version, update check, release notes. Stub, plus the slot for the
-// Slint attribution: set SettingsApi.show-about-slint once the licence choice is made.
-component AboutTab {
-    VerticalLayout {
-        spacing: 12px;
-        alignment: start;
-        Heading {
-            text: "About";
-        }
-        HorizontalLayout {
-            spacing: 8px;
-            alignment: start;
-            Text {
-                text: "Hangar";
-                font-size: 15px;
-                font-weight: 600;
-                color: Theme.text;
-            }
-            Pill {
-                text: App.update.current != "" ? App.update.current : App.version;
-                mono: true;
-            }
-        }
-        StubNote {
-            name: "AboutTab";
-            source: "src/components/Update.tsx";
-        }
-        // ---- slot: Slint attribution (royalty-free licence) ----
-        if SettingsApi.show-about-slint: HorizontalLayout {
-            alignment: start;
-            AboutSlint { }
-        }
-    }
-}
-
 export component SettingsDialog inherits Modal {
     title: "Settings";
     dialog-width: 780px;
@@ -220,6 +184,10 @@ export component SettingsDialog inherits Modal {
     }
     property <string> tab: SettingsApi.tab;
     changed tab => {
+        // The tab that had the focus is gone (Categories' add field, a GitHub field): the
+        // dialog takes it back, as the document does in React, so Esc still closes it. A tab's
+        // own autofocus moves it on afterwards.
+        root.focus-dialog();
         SettingsApi.tab-changed();
     }
     ModalBody {
@@ -307,7 +275,9 @@ export component SettingsDialog inherits Modal {
                     if SettingsApi.tab == "categories": CategoriesTab { }
                     if SettingsApi.tab == "environment": EnvironmentTab { }
                     if SettingsApi.tab == "workspace": WorkspaceTab { }
-                    if SettingsApi.tab == "about": AboutTab { }
+                    if SettingsApi.tab == "about": AboutTab {
+                        short: root.short;
+                    }
                 }
             }
             // .modal-body keeps `scrollbar-gutter: stable` when flush (overflow: hidden still
@@ -323,7 +293,8 @@ export component SettingsDialog inherits Modal {
     // centred in the window, which gives the top edge).
     picker-layer := Rectangle {
         height: 0px;
-        if SettingsApi.picker.open: ColorPicker {
+        for l in SettingsApi.picker-layers: ColorPicker {
+            closing: l.closing;
             origin-x: picker-layer.absolute-position.x;
             origin-y: picker-layer.absolute-position.y;
             bottom-edge: picker-layer.absolute-position.y;

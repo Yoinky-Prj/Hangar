@@ -21,6 +21,7 @@ use std::sync::OnceLock;
 
 use slint::{ComponentHandle, SharedString};
 
+use crate::shell::layers::{self, Exit};
 use crate::ui::{AppWindow, ColorPickerView, Overlay, Rect, SettingsApi};
 
 /// The well canvas (offsetWidth x offsetHeight of Chromium's 232 x 137.625 well) and the hue
@@ -695,6 +696,8 @@ pub(super) fn install(app: &AppWindow) {
             }
             if let Some(app) = weak.upgrade() {
                 app.global::<Overlay>().set_popover_open(false);
+                let api = app.global::<SettingsApi>();
+                layers::show(&app, &api.get_picker_layers(), false, Exit::Pop);
             }
             push();
         })
@@ -714,15 +717,17 @@ pub(super) fn install(app: &AppWindow) {
         ov.set_popover_anchor(anchor);
         ov.set_popover_open(true);
         p();
+        // A fresh instance at the swatch (one for another swatch goes at once).
+        let l = app.global::<SettingsApi>().get_picker_layers();
+        layers::close(&l, None, 0);
+        layers::open(&l);
     });
 
     let c = close.clone();
     api.on_picker_close(move |refocus| c(refocus));
 
     let (m, c) = (model.clone(), close.clone());
-    let weak_dbg = app.as_weak();
     api.on_picker_outside(move |n| {
-        if let Some(app) = weak_dbg.upgrade() { let ov = app.global::<Overlay>(); let r = ov.get_popover_rect(); let a = ov.get_popover_anchor(); let _ = std::fs::write("C:/Users/Yoink/AppData/Local/Temp/claude/31fb5fb7e912102a/67c4ff65-b6d0-469c-a7de-f3cf00189886/scratchpad/picker/dbg.txt", format!("n={n} at_open={} rect={} {} {} {} anchor={} {} {} {}", m.borrow().outside_at_open, r.x, r.y, r.width, r.height, a.x, a.y, a.width, a.height)); }
         if n > m.borrow().outside_at_open {
             c(false);
         }

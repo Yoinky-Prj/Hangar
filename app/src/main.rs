@@ -3,8 +3,13 @@
 //!   hangar                      the app (reopens the last workspace)
 //!   hangar --workspace <folder> open that workspace (jump list)
 //!   hangar --new-window         the start screen
-//!   hangar --gallery[=light|dark]   the widget gallery (both themes side by side by default)
+//!   hangar --after-update <pid> started by the installer's update: wait for the old copy first
+//!   hangar --gallery[=light|dark]   the widget gallery (both themes side by side by default;
+//!                                   debug builds, or release builds with HANGAR_GALLERY=1)
 //!   --theme light|dark          pin the colours (also HANGAR_THEME); default: follow Windows
+//!
+//! One process: a second launch hands its arguments to the running copy (which focuses or
+//! opens a window) and exits; see src/instance.rs and src/windows.rs.
 //!
 //! Environment: HANGAR_RENDERER=software|femtovg (software by default), HANGAR_IDENTIFIER
 //! (settings / sign-in identity; debug builds default to io.hangar.desktop.slint-dev so they
@@ -17,37 +22,46 @@ mod areas;
 mod bridge;
 #[allow(dead_code)]
 mod convert;
+#[cfg(debug_assertions)]
+mod drive;
 #[cfg(windows)]
 mod frame;
+#[cfg(hangar_gallery)]
 mod gallery;
+mod instance;
 #[allow(dead_code)]
 mod jobs;
+mod legacy;
 mod platform;
 mod shell;
 mod theme;
 mod ui;
+mod windows;
 
 use std::sync::Arc;
 
 use hangar_core::{Hangar, Paths, jumplist, launch, updates};
-use slint::ComponentHandle;
 
-/// Where settings and the GitHub sign-in live. Release builds use the real ones (the Tauri
-/// app's), debug builds their own, so development never touches them.
-fn paths() -> (Paths, bool) {
+/// Hangar's identifier: where settings and the GitHub sign-in live, and the single-instance
+/// lock's name. Release builds use the real one (the Tauri app's), debug builds their own,
+/// so development never touches it. Returns it with whether it is the real one.
+fn identifier() -> (String, bool) {
+    const REAL: &str = "io.hangar.desktop";
     if let Ok(id) = std::env::var("HANGAR_IDENTIFIER")
         && !id.trim().is_empty()
     {
-        let standard = id.trim() == "io.hangar.desktop";
-        return (Paths::for_identifier(id.trim()), standard);
+        let id = id.trim().to_string();
+        let standard = id == REAL;
+        return (id, standard);
     }
-    if cfg!(debug_assertions) { (Paths::for_identifier("io.hangar.desktop.slint-dev"), false) } else { (Paths::standard(), true) }
+    if cfg!(debug_assertions) { ("io.hangar.desktop.slint-dev".into(), false) } else { (REAL.into(), true) }
 }
 
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    // First: finish an update that just ran (--after-update <pid>).
+    // First: finish an update that just ran (--after-update <pid>): wait for the old copy,
+    // which still holds the single-instance lock, and delete its exe.
     updates::finish_update();
 
     // --theme / HANGAR_THEME
@@ -61,57 +75,49 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // HANGAR_RENDERER=software | femtovg. Software is the default: it presents through GDI,
     // which Windows keeps in step with the window while resizing.
+    // (femtovg only in builds with the `opengl` feature; otherwise software.)
     let renderer = std::env::var("HANGAR_RENDERER").unwrap_or_else(|_| "software".into());
-    slint::BackendSelector::new().backend_name("winit".into()).renderer_name(renderer).select()?;
+    if slint::BackendSelector::new().backend_name("winit".into()).renderer_name(renderer).select().is_err() {
+        slint::BackendSelector::new().backend_name("winit".into()).renderer_name("software".into()).select()?;
+    }
 
-    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
-
+    #[cfg(hangar_gallery)]
     if let Some(g) = args.iter().find(|a| a.starts_with("--gallery")) {
         let which = g.strip_prefix("--gallery=").unwrap_or("");
         return gallery::run(which);
     }
 
-    let (paths, standard) = paths();
+    let (id, standard) = identifier();
+    // A second launch hands its arguments to the running copy and exits here.
+    let instance = instance::acquire(&id, |argv, _cwd| windows::second_launch(argv));
+
     if standard {
         // Before any window exists: Hangar's taskbar app ID.
         jumplist::init_process();
     }
-    let hangar = Arc::new(Hangar::new(paths, env!("CARGO_PKG_VERSION"), bridge::event_sink()));
-    // TODO(phase 2): single-instance handoff (a second launch passes its arguments to this
-    // process and exits; then check_for_update_soon()). See crates/hangar-core README.
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build().expect("tokio runtime");
+    let hangar = Arc::new(Hangar::new(Paths::for_identifier(&id), env!("CARGO_PKG_VERSION"), bridge::event_sink()));
+    {
+        // The Tauri version's WebView2 profile (after an update from it, its WebView2 may
+        // still be closing).
+        let id = id.clone();
+        std::thread::spawn(move || legacy::remove_webview2_data(&id));
+    }
+    // Before any git work: let the built-in git handle long paths.
     hangar.enable_long_paths();
-    let windows = Arc::new(launch::Windows::default());
-    windows.set_intent("main", launch::Intent::from_launch(launch::parse(&args)));
     if standard {
         jumplist::repair_shortcuts();
         jumplist::refresh(hangar.get_settings().workspaces);
     }
     hangar.watch_for_updates(runtime.handle().clone());
 
-    let app = ui::AppWindow::new()?;
-    let bridge = bridge::Bridge::new(hangar, runtime.handle().clone());
+    windows::init(bridge::Bridge::new(hangar, runtime.handle().clone()), Arc::new(launch::Windows::default()), standard);
+    // Jump-list launches: `--workspace <path>` or `--new-window`.
+    windows::open("main", launch::Intent::from_launch(launch::parse(&args)))?;
+    slint::run_event_loop()?;
 
-    let weak = app.as_weak();
-    theme::follow(&app, move |look| {
-        if let Some(app) = weak.upgrade() {
-            let t = app.global::<ui::Theme>();
-            t.set_dark(look.dark);
-            t.set_reduce_motion(look.reduce_motion);
-        }
-    });
-    #[cfg(windows)]
-    frame::install(&app, move |hwnd| {
-        if standard {
-            jumplist::tag_window(hwnd as isize);
-        }
-    });
-
-    let ctx = shell::install(&app, bridge, windows, "main");
-    areas::install(&ctx);
-    shell::boot(&ctx);
-
-    app.run()?;
-    drop(ctx);
+    windows::shutdown();
+    drop(instance);
     runtime.shutdown_background();
     Ok(())
 }

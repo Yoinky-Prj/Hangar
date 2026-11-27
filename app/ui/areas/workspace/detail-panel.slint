@@ -11,7 +11,7 @@ import { Category, SubmoduleInfo, StatusState, GitStatus, WorkspaceView, Section
 import { ListRow, WorkspaceApi, DetailView, CatToggle, SubItem, AttentionRow, ViewCounts, ViewKind } from "api.slint";
 import { BranchesSection } from "branches.slint";
 import { OpenButtons } from "launchers.slint";
-import { SecTitle, SecHead, CardBg, KvLine, KvKey, KvText, PathBar, SpinHint, TextLink } from "common.slint";
+import { SecTitle, SecHead, CardBg, KvLine, KvKeyCell, KvValueCell, KvText, KvWord, PathBar, SpinHint, TextLink } from "common.slint";
 
 global Labels {
     // SECTION_LABEL
@@ -307,14 +307,18 @@ component CategoryPicker inherits VerticalLayout {
 }
 
 // One "name: url" remote (mono). As in CSS, the URL goes to the next line when the pair doesn't
-// fit, and breaks anywhere there (overflow-wrap: anywhere).
+// fit, and breaks anywhere there (overflow-wrap: anywhere), preferring a break after a hyphen,
+// as Chrome does; the font is monospaced, so the lines are counted in characters.
 component RemoteLine inherits VerticalLayout {
     in property <string> name;
     in property <string> url;
     // the value column: the panel (364 / 300) less its paddings, the card and the key
     in property <length> avail;
     property <bool> fits: one.preferred-width <= root.avail;
-    // the measuring text takes no room (its width would become the layout's minimum)
+    // characters a line: Cascadia Mono's advance (7.03 px) from a thousand of them, so the whole-
+    // pixel rounding of a text's width doesn't cost a character (30 fit in the 211 px column)
+    property <int> cols: max(8, floor(root.avail / max(1px, ten.preferred-width / 1000)));
+    // the measuring texts take no room (their width would become the layout's minimum)
     Rectangle {
         height: 0;
         min-width: 0;
@@ -324,6 +328,14 @@ component RemoteLine inherits VerticalLayout {
             height: 0;
             visible: false;
             text: root.name + ": " + root.url;
+            font-family: Theme.mono;
+            font-size: 12px;
+        }
+        ten := Text {
+            width: 0;
+            height: 0;
+            visible: false;
+            text: "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000";
             font-family: Theme.mono;
             font-size: 12px;
         }
@@ -340,9 +352,56 @@ component RemoteLine inherits VerticalLayout {
         wrap: no-wrap;
     }
     if !root.fits: KvText {
-        text: root.url;
+        text: WorkspaceApi.wrap-anywhere(root.url, root.cols);
         font-family: Theme.mono;
         font-size: 12px;
+        wrap: no-wrap;
+    }
+}
+
+// The "Last commit" value: the summary, then the faint "· author · when". When it all fits on
+// one line it is laid out as those two pieces, so it measures what the browser measures; when it
+// doesn't, word by word, wrapping at spaces like CSS (each word's width is rounded up to a whole
+// pixel, so the gap is a little under a space).
+component LastCommitValue inherits VerticalLayout {
+    in property <string> summary;
+    in property <string> rest;
+    // the value column's width (as RemoteLine's)
+    in property <length> avail;
+    property <bool> fits: whole.preferred-width <= root.avail;
+    horizontal-stretch: 1;
+    Rectangle {
+        height: 0;
+        min-width: 0;
+        preferred-width: 0;
+        whole := Text {
+            width: 0;
+            height: 0;
+            visible: false;
+            text: root.summary + " " + root.rest;
+            font-size: 12.5px;
+        }
+    }
+    if root.fits: HorizontalLayout {
+        spacing: 3.4px;
+        alignment: start;
+        KvWord {
+            text: root.summary;
+        }
+        KvWord {
+            text: root.rest;
+            color: Theme.text-muted;
+        }
+    }
+    if !root.fits: FlexboxLayout {
+        spacing-horizontal: 2.9px;
+        for w in WorkspaceApi.words(root.summary): KvWord {
+            text: w;
+        }
+        for w in WorkspaceApi.words(root.rest): KvWord {
+            text: w;
+            color: Theme.text-muted;
+        }
     }
 }
 
@@ -464,23 +523,24 @@ component GitInfo {
                         value: "none";
                         muted: true;
                     }
+                    // The mono name inside the 12.5px line: WebView2's line box grows to 19.4 px.
                     if root.status.upstream != "": HorizontalLayout {
                         spacing: 10px;
-                        KvKey {
+                        KvKeyCell {
                             text: "Upstream";
                         }
                         FlexboxLayout {
                             horizontal-stretch: 1;
+                            min-height: 19.4px;
                             spacing-horizontal: 3.5px;
-                            KvText {
+                            KvWord {
                                 text: root.status.upstream;
                                 font-family: Theme.mono;
                                 font-size: 12px;
                             }
-                            KvText {
+                            KvWord {
                                 text: "· " + root.ab;
                                 color: Theme.text-muted;
-                                wrap: no-wrap;
                             }
                         }
                     }
@@ -492,28 +552,24 @@ component GitInfo {
                     }
                     if root.n > 0: HorizontalLayout {
                         spacing: 10px;
-                        KvKey {
+                        KvKeyCell {
                             text: "Changes";
                         }
                         FlexboxLayout {
                             horizontal-stretch: 1;
                             spacing-horizontal: 3.5px;
-                            KvText {
+                            KvWord {
                                 text: root.status.staged + " staged ·";
-                                wrap: no-wrap;
                             }
-                            KvText {
+                            KvWord {
                                 text: root.status.modified + " modified ·";
-                                wrap: no-wrap;
                             }
-                            KvText {
+                            KvWord {
                                 text: root.status.untracked + " untracked";
-                                wrap: no-wrap;
                             }
-                            if root.status.conflicted > 0: KvText {
+                            if root.status.conflicted > 0: KvWord {
                                 text: "· " + root.status.conflicted + " conflicted";
                                 color: Theme.danger;
-                                wrap: no-wrap;
                             }
                         }
                     }
@@ -531,18 +587,15 @@ component GitInfo {
                     }
                     if root.status.has-last-commit: HorizontalLayout {
                         spacing: 10px;
-                        KvKey {
+                        KvKeyCell {
                             text: "Last commit";
                         }
-                        // the summary, then "· author · when" (faint) continuing on its line
-                        StyledText {
-                            horizontal-stretch: 1;
-                            default-font-family: Theme.font-sans;
-                            default-font-size: 12.5px;
-                            default-color: Theme.text;
-                            text: Theme.dark
-                                ? @markdown("\{root.status.last-commit.summary} <font color=\"#828fa6\">· \{root.status.last-commit.author} · \{root.commit-ago}</font>")
-                                : @markdown("\{root.status.last-commit.summary} <font color=\"#5d6a7e\">· \{root.status.last-commit.author} · \{root.commit-ago}</font>");
+                        // the summary, then "· author · when" (faint) continuing on its line,
+                        // on CSS's 18.125 px lines (StyledText can't take a line height)
+                        LastCommitValue {
+                            avail: (root.narrow ? 300px : 364px) - 153px;
+                            summary: root.status.last-commit.summary;
+                            rest: "· " + root.status.last-commit.author + " · " + root.commit-ago;
                         }
                     }
                     // Remotes: "name: url" per line (mono)
@@ -553,11 +606,12 @@ component GitInfo {
                     }
                     if root.status.remotes.length > 0: HorizontalLayout {
                         spacing: 10px;
-                        KvKey {
+                        KvKeyCell {
                             text: "Remotes";
+                            mono: true;
                         }
-                        VerticalLayout {
-                            horizontal-stretch: 1;
+                        KvValueCell {
+                            mono: true;
                             for r in root.status.remotes: RemoteLine {
                                 avail: (root.narrow ? 300px : 364px) - 153px;
                                 name: r.name;
@@ -610,9 +664,15 @@ component GitSection {
             min-height: 27px;
             padding-bottom: 8px;
             spacing: 8px;
-            SecTitle {
-                text: "GIT";
+            // align-items: center in the 27 px head: the title's 15.95 px line box 5.5 px down
+            // (a fixed-height child of a HorizontalLayout would sit at the top)
+            VerticalLayout {
+                alignment: start;
+                padding-top: (27px - 11px * 1.45) / 2;
                 horizontal-stretch: 1;
+                SecTitle {
+                    text: "GIT";
+                }
             }
             if root.ok && root.status.remotes.length > 0: HorizontalLayout {
                 spacing: 6px;
@@ -656,7 +716,8 @@ component GitSection {
                     : root.status.shallow ? "Only recent history is downloaded." : "Only one branch is downloaded.";
                 HorizontalLayout {
                     alignment: start;
-                    padding-top: 2px + 12.5px * Theme.half-leading-150;
+                    // .callout children: 8 px under the text (the column's 6 + 2)
+                    padding-top: 2px;
                     Button {
                         text: root.busy == "history" ? "Downloading…" : "Download full history";
                         icon: Icons.cloud-download;
@@ -677,7 +738,8 @@ component GitSection {
                 text: "Detached HEAD: you're on a commit, not a branch. Put it on its branch (usually main) to commit and push from here.";
                 HorizontalLayout {
                     alignment: start;
-                    padding-top: 2px + 12.5px * Theme.half-leading-150;
+                    // .callout children: 8 px under the text (the column's 6 + 2)
+                    padding-top: 2px;
                     Button {
                         text: "Put on its branch";
                         icon: Icons.git-branch;
@@ -918,7 +980,8 @@ export component DetailPanel {
                 text: "This folder has no Hangar metadata yet (it was probably put here by hand). Adopt it to give it categories.";
                 HorizontalLayout {
                     alignment: start;
-                    padding-top: 2px + 12.5px * Theme.half-leading-150;
+                    // .callout children: 8 px under the text (the column's 6 + 2)
+                    padding-top: 2px;
                     Button {
                         text: "Adopt";
                         icon: Icons.circle-check;
@@ -1628,8 +1691,6 @@ export component Summary {
             }
             hint-col := VerticalLayout {
                 padding: 13px;
-                padding-top: 13px + 12px * Theme.half-leading-150;
-                padding-bottom: 13px + 12px * Theme.half-leading-150;
                 Text {
                     text: root.loading ? "Checking repos…" : "Everything active is committed and pushed.";
                     font-size: 12px;

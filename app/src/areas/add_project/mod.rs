@@ -30,11 +30,10 @@ use slint::{ComponentHandle, SharedString};
 use crate::bridge;
 use crate::convert;
 use crate::jobs::JobGuard;
+use crate::shell::layers::{self, Exit};
 use crate::shell::{Ctx, ToastKind};
 use crate::ui::{self, AddProjectApi, App};
 
-#[cfg(debug_assertions)]
-mod drive;
 #[cfg(debug_assertions)]
 mod fake;
 
@@ -79,7 +78,7 @@ struct Dialog {
     parse_timer: slint::Timer,
     search_timer: slint::Timer,
     /// WorkspaceScreen's repoCache: your repos from the last load, and whose they are
-    /// (Settings clears React's cache on sign-in / sign-out; a different login does here).
+    /// (dropped on a sign-in / sign-out in Settings, a workspace change, or a different login).
     cache: RefCell<Option<(String, Vec<GhRepo>)>>,
 }
 
@@ -358,6 +357,7 @@ impl Dialog {
         api.set_import_name(SharedString::new());
         self.push();
         api.set_open(true);
+        layers::open_modal(&app, &api.get_layers());
         self.load_repos_once();
         self.parse_soon();
         self.search_effect();
@@ -378,7 +378,9 @@ impl Dialog {
         self.parse_timer.stop();
         self.search_timer.stop();
         if let Some((_, app)) = self.app() {
-            app.global::<AddProjectApi>().set_open(false);
+            let api = app.global::<AddProjectApi>();
+            api.set_open(false);
+            layers::show(&app, &api.get_layers(), false, Exit::Modal);
         }
     }
 
@@ -855,8 +857,6 @@ fn api_clicked(d: &Dialog) {
 pub fn install(ctx: &Rc<Ctx>) {
     let Some(app) = ctx.app() else { return };
     let api = app.global::<AddProjectApi>();
-    #[cfg(debug_assertions)]
-    drive::install(ctx);
     let d = Rc::new(Dialog {
         ctx: Rc::downgrade(ctx),
         st: RefCell::new(State::default()),
@@ -867,6 +867,21 @@ pub fn install(ctx: &Rc<Ctx>) {
 
     // The window's callbacks own the dialog's state (strong references: it lives as long as
     // the window); its timers and async completions only hold weak ones.
+
+    // React keeps repoCache in WorkspaceScreen (keyed by the workspace) and Settings' setAccount
+    // clears it: drop it on a sign-in / sign-out there and when the workspace changes.
+    let dd = Rc::downgrade(&d);
+    ctx.on_account_replaced(move || {
+        if let Some(d) = dd.upgrade() {
+            *d.cache.borrow_mut() = None;
+        }
+    });
+    let dd = Rc::downgrade(&d);
+    ctx.on_workspace_change(move |_| {
+        if let Some(d) = dd.upgrade() {
+            *d.cache.borrow_mut() = None;
+        }
+    });
 
     // App.open-add-project(tab): Ctrl+N, the sidebar's Add project, the empty list.
     let dd = d.clone();

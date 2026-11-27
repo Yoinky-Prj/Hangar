@@ -56,6 +56,14 @@ impl Paths {
     pub fn credential_service(&self) -> &str {
         &self.credential_service
     }
+
+    /// Hangar's own identity, not a test or development one. Only it rewrites the taskbar
+    /// jump list: that belongs to the app ID (`jumplist::APP_ID`), which a test identifier
+    /// doesn't change, so a release build run under a test identifier would otherwise
+    /// replace the installed Hangar's list.
+    pub fn is_standard(&self) -> bool {
+        self.credential_service == IDENTIFIER
+    }
 }
 
 #[cfg(test)]
@@ -70,6 +78,8 @@ mod tests {
         assert_eq!(p.settings_file().unwrap(), expected.join("settings.json"));
         assert_eq!(p.git_config_dir().unwrap(), expected.join("git"));
         assert_eq!(p.credential_service(), crate::github::SERVICE);
+        assert!(p.is_standard());
+        assert!(!Paths::for_identifier("io.hangar.desktop.test").is_standard());
         #[cfg(windows)]
         if let Some(appdata) = std::env::var_os("APPDATA") {
             assert_eq!(expected, PathBuf::from(appdata).join("io.hangar.desktop"));

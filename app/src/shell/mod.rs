@@ -2,6 +2,7 @@
 //! controls and closing (with the close guard), toasts, the clipboard and links.
 //! Owned by the foundation.
 
+pub mod layers;
 pub mod overlay;
 pub mod toasts;
 
@@ -30,6 +31,7 @@ pub struct Ctx {
     pub label: String,
     state: RefCell<State>,
     workspace_listeners: RefCell<Vec<Rc<dyn Fn(&Rc<Ctx>)>>>,
+    account_listeners: RefCell<Vec<Rc<dyn Fn()>>>,
 }
 
 #[derive(Default)]
@@ -139,6 +141,20 @@ impl Ctx {
         self.state.borrow_mut().account = account;
     }
 
+    /// Settings signed in or out (WorkspaceScreen's setAccount wrapper, which also drops Add
+    /// project's cached repo list): set the account, then tell `on_account_replaced` listeners.
+    pub fn replace_account(&self, account: Option<core::github::Account>) {
+        self.set_account(Some(account), None);
+        let ls: Vec<_> = self.account_listeners.borrow().clone();
+        for f in ls {
+            f();
+        }
+    }
+
+    pub fn on_account_replaced(&self, f: impl Fn() + 'static) {
+        self.account_listeners.borrow_mut().push(Rc::new(f));
+    }
+
     /// Called whenever the open workspace changes (opened, switched, or closed: then
     /// `ctx.workspace()` is None). The workspace area loads its projects here.
     pub fn on_workspace_change(&self, f: impl Fn(&Rc<Ctx>) + 'static) {
@@ -217,18 +233,23 @@ impl Ctx {
             let g = app.global::<ui::CloseGuardApi>();
             g.set_stopping(false);
             g.set_asking(true);
+            layers::open_modal(&app, &g.get_layers());
         }
     }
 
-    /// Close for good (getCurrentWindow().destroy()): remember what this window showed.
+    /// Close this window for good (getCurrentWindow().destroy()). The last window closing
+    /// decides what a plain start reopens: its workspace, or the start screen. Hangar exits
+    /// after the last one.
     pub fn quit(&self) {
         let showing = self.workspace().map(|w| w.root);
-        let _ = self.hangar().set_last_workspace(showing.as_deref());
         self.windows.closed(&self.label);
+        if !crate::windows::others_open(&self.label) {
+            let _ = self.hangar().set_last_workspace(showing.as_deref());
+        }
         if let Some(app) = self.app() {
             let _ = app.hide();
         }
-        let _ = slint::quit_event_loop();
+        crate::windows::closed(&self.label);
     }
 }
 
@@ -251,12 +272,28 @@ pub fn install(app: &AppWindow, bridge: Bridge, windows: Arc<core::launch::Windo
         label: label.to_string(),
         state: RefCell::new(State::default()),
         workspace_listeners: RefCell::new(Vec::new()),
+        account_listeners: RefCell::new(Vec::new()),
     });
     let g = app.global::<App>();
     g.set_version(env!("CARGO_PKG_VERSION").into());
 
     toasts::install(app);
-    overlay::install(app);
+    layers::install(app);
+    let weak = app.as_weak();
+    let weak2 = app.as_weak();
+    overlay::install(
+        app,
+        move || {
+            if let Some(app) = weak.upgrade() {
+                app.invoke_focus_window();
+            }
+        },
+        move || {
+            if let Some(app) = weak2.upgrade() {
+                layers::cut_all(&app);
+            }
+        },
+    );
 
     // jobs -> App.jobs
     {

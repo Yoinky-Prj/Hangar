@@ -8,7 +8,7 @@ use slint::{ComponentHandle, Model, SharedString};
 
 use super::State;
 use crate::shell::Ctx;
-use crate::ui::{App, AppWindow, CategoryRow, SettingsApi, WorkspaceApi};
+use crate::ui::{App, AppWindow, CategoryRow, SettingsApi};
 
 pub(super) fn install(ctx: &Rc<Ctx>, app: &AppWindow, state: &Rc<State>) {
     let api = app.global::<SettingsApi>();
@@ -75,13 +75,11 @@ pub(super) fn install(ctx: &Rc<Ctx>, app: &AppWindow, state: &Rc<State>) {
     });
 }
 
-/// onConfig(cfg)
+/// onConfig(cfg): setWs({ ...ws, config }) and refresh(). The refresh is the workspace
+/// screen's: it rescans whenever App.ws's categories change.
 fn on_config(ctx: &Rc<Ctx>, state: &Rc<State>, cfg: hangar_core::workspace::WorkspaceConfig) {
     ctx.set_workspace_config(cfg);
     refresh_rows(ctx, state);
-    if let Some(app) = ctx.app() {
-        app.global::<WorkspaceApi>().invoke_refresh();
-    }
 }
 
 /// The rows from ws.config.categories and App.projects (usage), changed in place: rows of

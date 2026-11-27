@@ -363,6 +363,11 @@ export component Callout {
     // A plain-text body (use children for anything richer).
     in property <string> text;
     property <color> stripe: root.tone == "warn" ? Theme.warn : root.tone == "danger" ? Theme.danger : Theme.accent;
+    // the content's size (a component's own is the largest of its children's: the probe's too)
+    min-width: content.min-width;
+    preferred-width: content.preferred-width;
+    min-height: content.min-height;
+    preferred-height: content.preferred-height;
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
     Rectangle {
@@ -377,17 +382,30 @@ export component Callout {
             background: root.stripe;
         }
     }
-    HorizontalLayout {
+    // The font's natural line from ten of them: Slint spaces every line (the first included) by
+    // natural x line-height-factor, half-leading included as in CSS, so no padding is needed.
+    // (in a zero-size box: the probe's own height would become the component's)
+    Rectangle {
+        width: 0;
+        height: 0;
+        lines-probe := Text {
+            width: 0;
+            height: 0;
+            visible: false;
+            text: "H\nH\nH\nH\nH\nH\nH\nH\nH\nH";
+            font-size: 12.5px;
+        }
+    }
+    content := HorizontalLayout {
         // padding 11px 13px inside the border (3 px on the left)
         padding-left: 3px + 13px;
         padding-right: 1px + 13px;
-        // + the half-leading of line-height 1.5 at 12.5px
-        padding-top: 1px + 11px + 12.5px * Theme.half-leading-150;
-        padding-bottom: 1px + 11px + 12.5px * Theme.half-leading-150;
+        padding-top: 1px + 11px;
+        padding-bottom: 1px + 11px;
         spacing: 10px;
         if root.icon.width > 0: VerticalLayout {
             alignment: start;
-            padding-top: 2px - 12.5px * Theme.half-leading-150;
+            padding-top: 2px;
             Icon {
                 source: root.icon;
                 size: 15px;
@@ -402,7 +420,10 @@ export component Callout {
                 font-size: 12.5px;
                 color: Theme.text;
                 wrap: word-wrap;
-                line-height-factor: Theme.lh-150;
+                // line-height 1.5, and exactly n lines high (Slint rounds a text block up to a
+                // whole pixel, which would push what follows down)
+                line-height-factor: 12.5px * 1.5 / max(0.1px, lines-probe.preferred-height / 10);
+                height: max(1, round(self.preferred-height / (12.5px * 1.5))) * 12.5px * 1.5;
             }
             @children
         }

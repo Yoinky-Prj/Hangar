@@ -7,7 +7,6 @@ import { Frame } from "../../shell/chrome.slint";
 import { PickerApi, StartUtil, AboutApi } from "api.slint";
 import { LineText, WrapText, PanelLabel, IconTile, CountChip, RemoveButton } from "parts.slint";
 import { SetupPreview } from "setup-preview.slint";
-import { AboutPreview } from "about.slint";
 
 // The app icon (Brand.tsx AppIcon) with a CSS `filter: drop-shadow(0 <y> <blur> <color>)`.
 // The icon's opaque part is a rounded square inset 1/16 with a 26 % radius; the shadow is cast
@@ -827,6 +826,4 @@ export component WorkspacePicker {
             }
         }
     }
-    // Debug builds only (HANGAR_TEST_ABOUT=1): the About tab in a stand-in Settings dialog.
-    if AboutApi.preview: AboutPreview { }
 }

@@ -7,6 +7,7 @@ use std::time::Duration;
 use slint::ComponentHandle;
 
 use crate::shell::Ctx;
+use crate::shell::layers::{self, Exit};
 use crate::ui::{AppWindow, CloseGuardApi};
 
 pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
@@ -37,6 +38,7 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
             let api = app.global::<CloseGuardApi>();
             if !api.get_stopping() {
                 api.set_asking(false);
+                layers::show(&app, &api.get_layers(), false, Exit::Modal);
             }
         }
     });

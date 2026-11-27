@@ -103,60 +103,63 @@ export component TextField {
     min-width: 40px;
     preferred-width: 200px;
     height: 32px;
-    opacity: root.enabled ? 1 : 0.55;
     accessible-role: AccessibleRole.text-input;
     accessible-label: root.label;
     accessible-value <=> root.text;
     accessible-placeholder-text: root.placeholder;
     forward-focus: field;
 
-    FocusRing {
-        width: root.width;
-        height: root.height;
-        shown: root.has-focus;
-        radius: Theme.r-md;
-    }
+    // The disabled fade sits on this wrapper, not on the root: Slint inlines a component at every use when its root binds opacity (as Button).
     Rectangle {
-        border-radius: Theme.r-md;
-        border-width: 1px;
-        border-color: root.has-focus ? Theme.accent : root.hovered && root.enabled ? Theme.input-hover-border : Theme.border-strong;
-        background: Theme.bg-surface;
-        animate border-color, background { duration: Theme.dur-fast; easing: Ease.out; }
-    }
-    ta := TouchArea {
-        mouse-cursor: root.enabled ? MouseCursor.text : MouseCursor.not-allowed;
-        clicked => {
-            field.focus();
+        opacity: root.enabled ? 1 : 0.55;
+        FocusRing {
+            width: root.width;
+            height: root.height;
+            shown: root.has-focus;
+            radius: Theme.r-md;
         }
-    }
-    field := FieldText {
-        x: root.pad-left + 1px;
-        width: root.width - root.pad-left - root.pad-right - 2px;
-        height: root.height;
-        text <=> root.text;
-        placeholder: root.placeholder;
-        enabled: root.enabled;
-        read-only: root.read-only;
-        input-type: root.input-type;
-        font-size: root.font-size;
-        font-family: root.mono ? Theme.mono : Theme.font-sans;
-        edited(t) => {
-            root.edited(t);
+        Rectangle {
+            border-radius: Theme.r-md;
+            border-width: 1px;
+            border-color: root.has-focus ? Theme.accent : root.hovered && root.enabled ? Theme.input-hover-border : Theme.border-strong;
+            background: Theme.bg-surface;
+            animate border-color, background { duration: Theme.dur-fast; easing: Ease.out; }
         }
-        accepted(t) => {
-            root.accepted(t);
+        ta := TouchArea {
+            mouse-cursor: root.enabled ? MouseCursor.text : MouseCursor.not-allowed;
+            clicked => {
+                field.focus();
+            }
         }
-        key-pressed(e) => {
-            root.key-pressed(e)
+        field := FieldText {
+            x: root.pad-left + 1px;
+            width: root.width - root.pad-left - root.pad-right - 2px;
+            height: root.height;
+            text <=> root.text;
+            placeholder: root.placeholder;
+            enabled: root.enabled;
+            read-only: root.read-only;
+            input-type: root.input-type;
+            font-size: root.font-size;
+            font-family: root.mono ? Theme.mono : Theme.font-sans;
+            edited(t) => {
+                root.edited(t);
+            }
+            accepted(t) => {
+                root.accepted(t);
+            }
+            key-pressed(e) => {
+                root.key-pressed(e)
+            }
         }
-    }
-    TipTrigger {
-        text: root.tooltip;
-        hovered: ta.has-hover;
-        origin: root.absolute-position;
-        owner-width: root.width;
-        owner-height: root.height;
-        mouse-x: ta.mouse-x;
+        TipTrigger {
+            text: root.tooltip;
+            hovered: ta.has-hover;
+            origin: root.absolute-position;
+            owner-width: root.width;
+            owner-height: root.height;
+            mouse-x: ta.mouse-x;
+        }
     }
 }
 
@@ -350,7 +353,6 @@ export component Checkbox {
     min-width: row.min-width;
     preferred-width: row.preferred-width;
     min-height: root.text != "" ? 28px : 16px; // .check { margin: 6px 0 }
-    opacity: root.enabled ? 1 : 0.45;
     accessible-role: AccessibleRole.checkbox;
     accessible-checkable: true;
     accessible-checked: root.checked;
@@ -364,66 +366,70 @@ export component Checkbox {
             root.toggled(root.checked);
         }
     }
-    row := HorizontalLayout {
-        spacing: 8px;
-        alignment: start;
-        VerticalLayout {
-            alignment: center;
-            box := Rectangle {
-                width: 16px;
-                height: 16px;
-                FocusRing {
-                    width: parent.width;
-                    height: parent.height;
-                    shown: root.focus-visible;
-                    radius: 5px;
-                }
-                Rectangle {
-                    border-radius: 5px;
-                    border-width: 1.5px;
-                    border-color: root.checked ? Theme.accent-solid : root.hovered ? Theme.accent : Theme.border-strong;
-                    background: root.checked ? Theme.accent-solid : Theme.bg-surface;
-                    animate background, border-color { duration: Theme.dur-fast; easing: Ease.out; }
-                }
-                Image {
-                    width: root.tick;
-                    height: root.tick;
-                    source: Icons.check-mark;
-                    colorize: Theme.accent-text;
-                    image-fit: contain;
+    // The disabled fade sits on this wrapper, not on the root: Slint inlines a component at every use when its root binds opacity (as Button).
+    Rectangle {
+        opacity: root.enabled ? 1 : 0.45;
+        row := HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            VerticalLayout {
+                alignment: center;
+                box := Rectangle {
+                    width: 16px;
+                    height: 16px;
+                    FocusRing {
+                        width: parent.width;
+                        height: parent.height;
+                        shown: root.focus-visible;
+                        radius: 5px;
+                    }
+                    Rectangle {
+                        border-radius: 5px;
+                        border-width: 1.5px;
+                        border-color: root.checked ? Theme.accent-solid : root.hovered ? Theme.accent : Theme.border-strong;
+                        background: root.checked ? Theme.accent-solid : Theme.bg-surface;
+                        animate background, border-color { duration: Theme.dur-fast; easing: Ease.out; }
+                    }
+                    Image {
+                        width: root.tick;
+                        height: root.tick;
+                        source: Icons.check-mark;
+                        colorize: Theme.accent-text;
+                        image-fit: contain;
+                    }
                 }
             }
+            if root.text != "": Text {
+                text: root.text;
+                font-size: 12.5px;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
         }
-        if root.text != "": Text {
-            text: root.text;
-            font-size: 12.5px;
-            color: Theme.text;
-            vertical-alignment: center;
+        fs := FocusScope {
+            enabled: root.enabled;
+            key-released(e) => {
+                if e.text == Key.Space {
+                    root.toggle();
+                    return accept;
+                }
+                reject
+            }
         }
-    }
-    fs := FocusScope {
-        enabled: root.enabled;
-        key-released(e) => {
-            if e.text == Key.Space {
+        ta := TouchArea {
+            mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
+            clicked => {
                 root.toggle();
-                return accept;
             }
-            reject
         }
-    }
-    ta := TouchArea {
-        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
-        clicked => {
-            root.toggle();
+        TipTrigger {
+            text: root.tooltip;
+            hovered: ta.has-hover;
+            origin: root.absolute-position;
+            owner-width: root.width;
+            owner-height: root.height;
+            mouse-x: ta.mouse-x;
         }
-    }
-    TipTrigger {
-        text: root.tooltip;
-        hovered: ta.has-hover;
-        origin: root.absolute-position;
-        owner-width: root.width;
-        owner-height: root.height;
-        mouse-x: ta.mouse-x;
     }
 }
 

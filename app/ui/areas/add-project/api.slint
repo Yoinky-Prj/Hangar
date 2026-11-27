@@ -7,7 +7,7 @@
 // everything Slint can't (filtered lists, trimmed checks, async results); text fields are
 // two-way bound here and read back by Rust when a job starts.
 import { GhRepo, RepoRef, ImportInspection, ImportReport, JobProgress } from "../../api/types.slint";
-import { ComboItem } from "../../kit/kit.slint";
+import { ComboItem, Layer } from "../../kit/kit.slint";
 
 // One repo of "your repos" or the search results, with what repoItem() derives from it.
 export struct RepoRow {
@@ -32,6 +32,8 @@ export struct CategoryPick {
 
 export global AddProjectApi {
     in-out property <bool> open;
+    // Its instances (src/shell/layers.rs): the open one and any still animating out.
+    in-out property <[Layer]> layers;
     // AddTab: "github" | "url" | "new" | "import"
     in-out property <string> tab: "github";
     // run(): a clone / import / create is running; the dialog is locked (Modal locked).

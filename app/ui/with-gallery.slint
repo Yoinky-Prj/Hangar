@@ -1,0 +1,5 @@
+// The root for debug builds (and release builds with HANGAR_GALLERY=1): the app (main.slint)
+// plus the widget gallery (`hangar --gallery`). Release builds compile main.slint alone, so
+// the gallery's code stays out of the shipped exe. See build.rs.
+export * from "main.slint";
+export { GalleryWindow } from "gallery/gallery.slint";

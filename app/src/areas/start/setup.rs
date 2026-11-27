@@ -5,6 +5,7 @@ use std::rc::Rc;
 use slint::ComponentHandle;
 
 use crate::shell::Ctx;
+use crate::shell::layers::{self, Exit};
 use crate::ui::{App, AppWindow, SetupApi};
 
 pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
@@ -16,6 +17,7 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
             api.set_entry_count(count);
             api.set_busy(false);
             api.set_open(true);
+            layers::open_modal(&app, &api.get_layers());
         }
     });
     let api = app.global::<SetupApi>();
@@ -25,6 +27,7 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
             let api = app.global::<SetupApi>();
             if !api.get_busy() {
                 api.set_open(false);
+                layers::show(&app, &api.get_layers(), false, Exit::Modal);
             }
         }
     });
@@ -38,6 +41,7 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
             Ok(view) => {
                 api.set_busy(false);
                 api.set_open(false);
+                layers::show(&app, &api.get_layers(), false, Exit::Modal);
                 ctx.show_workspace(view);
             }
             Err(e) => {
