@@ -58,6 +58,19 @@ pub struct GitStatus {
     pub shallow: bool,
     /// `origin` only fetches one branch.
     pub single_branch: bool,
+    /// When the repo last fetched from a remote (see [`last_fetch`]); None without a remote.
+    pub last_fetch: Option<DateTime<Utc>>,
+}
+
+/// When `repo` last fetched: FETCH_HEAD's modified time (every fetch and pull writes it, Hangar's
+/// and git's alike, and so does a libgit2 clone), else the time its remote-tracking reflog was
+/// last written (a clone by git, never fetched since). Two file stats, no git work.
+fn last_fetch(repo: &Repository, upstream: Option<&str>, remote: Option<&str>) -> Option<DateTime<Utc>> {
+    let mtime = |p: std::path::PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok().map(DateTime::<Utc>::from);
+    let logs = repo.commondir().join("logs").join("refs").join("remotes");
+    mtime(repo.path().join("FETCH_HEAD"))
+        .or_else(|| upstream.and_then(|u| mtime(logs.join(u))))
+        .or_else(|| remote.and_then(|r| mtime(logs.join(r).join("HEAD"))))
 }
 
 /// Let libgit2 handle paths longer than Windows' 260-character limit
@@ -195,6 +208,10 @@ pub fn status(path: &Path) -> AppResult<GitStatus> {
                 st.remotes.push(RemoteEntry { name: n.to_string(), url: redact_url(r.url().unwrap_or("")) });
             }
         }
+    }
+    if !st.remotes.is_empty() {
+        let first = st.remotes.iter().find(|r| r.name == "origin").or(st.remotes.first()).map(|r| r.name.clone());
+        st.last_fetch = last_fetch(&repo, st.upstream.as_deref(), first.as_deref());
     }
     st.submodules = repo.submodules().map(|v| v.len() as u32).unwrap_or(0);
     st.worktrees = repo.worktrees().map(|w| w.len() as u32).unwrap_or(0);
@@ -794,6 +811,46 @@ mod tests {
     }
 
     #[test]
+    fn last_fetch_reads_fetch_head_then_the_remote_reflog() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        fs::create_dir_all(&src).unwrap();
+        init_repo(&src).unwrap();
+        fs::write(src.join("x.txt"), "x").unwrap();
+        commit_all(&Repository::open(&src).unwrap(), "c1");
+        let dest = t.path().join("dest");
+        clone_repo(src.to_str().unwrap(), &dest, None, false, None, false, Arc::new(AtomicBool::new(false)), noop()).unwrap();
+        let git = dest.join(".git");
+        let set_time = |p: &Path, t: std::time::SystemTime| {
+            fs::create_dir_all(p.parent().unwrap()).unwrap();
+            if !p.exists() {
+                fs::write(p, "").unwrap();
+            }
+            fs::File::options().write(true).open(p).unwrap().set_modified(t).unwrap();
+        };
+        let day = std::time::Duration::from_secs(86_400);
+        let then = std::time::SystemTime::now() - 3 * day;
+
+        // FETCH_HEAD's time
+        set_time(&git.join("FETCH_HEAD"), then);
+        let got = status(&dest).unwrap().last_fetch.unwrap();
+        assert!((got - DateTime::<Utc>::from(then)).num_seconds().abs() <= 1);
+
+        // no FETCH_HEAD: the upstream's reflog (a clone by git, never fetched)
+        fs::remove_file(git.join("FETCH_HEAD")).unwrap();
+        let _ = fs::remove_dir_all(git.join("logs").join("refs").join("remotes"));
+        assert!(status(&dest).unwrap().last_fetch.is_none(), "no trace of a fetch");
+        set_time(&git.join("logs").join("refs").join("remotes").join("origin").join("main"), then - day);
+        let got = status(&dest).unwrap().last_fetch.unwrap();
+        assert!((got - DateTime::<Utc>::from(then - day)).num_seconds().abs() <= 1);
+
+        // a fetch writes FETCH_HEAD again
+        fetch_all(&dest, None).unwrap();
+        let got = status(&dest).unwrap().last_fetch.unwrap();
+        assert!((Utc::now() - got).num_seconds() < 60, "fetched just now: {got}");
+    }
+
+    #[test]
     fn local_clone_and_cleanup_on_failure() {
         let t = tempfile::tempdir().unwrap();
         let src = t.path().join("src");
@@ -808,6 +865,7 @@ mod tests {
         let s = status(&dest).unwrap();
         assert_eq!(s.unpushed, 0, "freshly cloned commits are on origin");
         assert_eq!(s.ahead, Some(0));
+        assert!(status(&src).unwrap().last_fetch.is_none(), "no remote, no fetch time");
 
         // Existing destination is refused and left alone.
         assert!(clone_repo(src.to_str().unwrap(), &dest, None, false, None, false, Arc::new(AtomicBool::new(false)), noop()).is_err());

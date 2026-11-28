@@ -1,0 +1,1040 @@
+// Summary: the right-hand panel when nothing is selected. Not ported from React (whose Summary
+// repeated the sidebar's counts): it shows what the sidebar and the list don't.
+//   - the workspace folder's launchers (Explorer, VS Code, Terminal);
+//   - Status: the active repos by state on one bar, and how fresh their remotes are (the last
+//     fetch), with Fetch all / Pull all at hand;
+//   - Needs attention: each project with work to commit or push, behind or diverged, detached,
+//     on another branch than the default, or with submodule work, and why;
+//   - Not managed yet: folders to adopt, in place;
+//   - Recent activity: the latest commit of each project, newest first.
+// Everything comes from WorkspaceApi (src/areas/workspace/summary.rs), computed from the
+// statuses the screen loads anyway.
+//
+// Size note (README "Gotchas"): no @children, no opacity / visible / drop-shadow on a
+// component's root, no nested function calls.
+//
+// Motion (motion-polish's rules): everything here changes in place, no fades; hover appears at
+// once and fades out (Theme.dur-fast), a press shows at once; what moves with text in it (the
+// launcher's lift, the attention chevron) moves in whole pixels. Nothing travels. Long text
+// (names, paths, branches, commit subjects) elides or wraps anywhere: it never sets a minimum
+// width.
+import { Theme, Ease, Mix, Px, Tone, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, Kbd, Shadow, Specular, FocusOutline, FocusState, TipTrigger } from "../../kit/kit.slint";
+import { App } from "../../shell/app.slint";
+import { WorkspaceView, Section } from "../../api/types.slint";
+import { WorkspaceApi, AttentionRow, AttnChip, ActivityRow, LooseRow, WsHealth, HealthSeg, ViewKind } from "api.slint";
+import { SecTitle, CardBg, PathBar, SpinHint, TextLink } from "common.slint";
+
+// <h2>: Segoe UI Variable Display 17px / 650, -0.02em, line-height 1.25, wraps (as the
+// project panel's title).
+component WsTitle inherits Text {
+    font-family: Theme.font-display;
+    font-size: 17px;
+    font-weight: 650;
+    letter-spacing: -0.34px;
+    color: Theme.text;
+    // word-break: break-word (a long name breaks inside a word rather than widen the panel)
+    wrap: word-wrap;
+    min-width: 0;
+    line-height-factor: 0.933;
+    vertical-alignment: center;
+}
+
+// A section title ("NEEDS ATTENTION"), its count and a spinner, with the .dsec margins.
+component SecRow {
+    in property <string> text;
+    in property <string> count;
+    in property <bool> busy;
+    in property <length> gap: 18px;
+    height: root.gap + 11px * 1.45 + 8px;
+    HorizontalLayout {
+        y: root.gap;
+        height: 11px * 1.45;
+        spacing: 7px;
+        alignment: start;
+        SecTitle {
+            text: root.text;
+        }
+        if root.count != "": SecTitle {
+            text: root.count;
+            color: Theme.text-muted.with-alpha(Theme.text-muted.alpha / 255 * 0.7);
+        }
+        if root.busy: VerticalLayout {
+            alignment: center;
+            Spinner {
+                size: 11px;
+                tint: Theme.text-muted;
+            }
+        }
+    }
+}
+
+// A compact launcher tile for the workspace folder: brand icon and name, the project
+// launchers' look (border tinted with the brand on hover).
+component MiniLauncher {
+    in property <color> brand;
+    in property <image> icon;
+    in property <string> title;
+    in property <bool> enabled: true;
+    in property <string> hint;
+    callback clicked();
+    property <bool> hovered: ta.has-hover && root.enabled;
+    property <bool> pressed: ta.pressed && root.enabled;
+    // the project launchers' translateY(-1px) on hover, back down and scale(.985) while pressed:
+    // the face shrinks around its centre, the label stays (whole pixels: it moves with the face)
+    property <length> lift-raw: root.hovered && !root.pressed ? -1px : 0;
+    animate lift-raw { duration: Theme.d100; easing: Ease.out; }
+    property <length> lift: Px.snap(root.lift-raw, 1phx);
+    property <float> scale: root.pressed ? 0.985 : 1;
+    animate scale { duration: Theme.d100; easing: Ease.out; }
+    height: 34px;
+    min-width: 0;
+    horizontal-stretch: 1;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.title;
+    accessible-enabled: root.enabled;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        // :disabled { opacity: .42 } (not on the root: that would inline the component)
+        opacity: root.enabled ? 1 : 0.42;
+        y: root.lift;
+        Shadow {
+            x: Px.snap(root.width * (1 - root.scale) / 2, 1phx);
+            y: Px.snap(root.height * (1 - root.scale) / 2, 1phx);
+            width: root.width - 2 * self.x;
+            height: root.height - 2 * self.y;
+            radius: Theme.r-md;
+            fill: Theme.bg-surface;
+            elevation: !root.enabled ? { a: { y: 0, blur: 0, color: transparent }, b: { y: 0, blur: 0, color: transparent } }
+                : root.hovered ? Theme.shadow-sm : Theme.shadow-xs;
+        }
+        Rectangle {
+            x: Px.snap(root.width * (1 - root.scale) / 2, 1phx);
+            y: Px.snap(root.height * (1 - root.scale) / 2, 1phx);
+            width: root.width - 2 * self.x;
+            height: root.height - 2 * self.y;
+            border-radius: Theme.r-md;
+            border-width: 1px;
+            border-color: root.hovered ? Mix.srgb(root.brand, Theme.border-strong, 0.42) : Theme.border;
+            background: root.pressed ? Mix.srgb(root.brand, Theme.bg-surface, 0.1) : root.hovered ? Mix.srgb(root.brand, Theme.bg-surface, 0.055) : Theme.bg-surface;
+            animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
+            Specular {
+                width: parent.width;
+                height: parent.height;
+                radius: Theme.r-md;
+            }
+        }
+        HorizontalLayout {
+            padding-left: 8px;
+            padding-right: 8px;
+            spacing: 6px;
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: root.icon;
+                    size: 16px;
+                    // full colour
+                    tint: transparent;
+                }
+            }
+            Text {
+                min-width: 0;
+                text: root.title;
+                font-size: 12px;
+                font-weight: Theme.medium;
+                color: Theme.text;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+        }
+    }
+    FocusOutline {
+        width: root.width;
+        height: root.height;
+        shown: fs.has-focus && FocusState.keyboard;
+        radius: Theme.r-md;
+    }
+    fs := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if e.text == Key.Return {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+        key-released(e) => {
+            if e.text == Key.Space {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.not-allowed;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+    TipTrigger {
+        text: root.hint;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// The status bar: one rounded strip, a segment per state (a 2 px gap between them).
+component HealthBar {
+    in property <[HealthSeg]> segs;
+    height: 8px;
+    Rectangle {
+        border-radius: self.height / 2;
+        clip: true;
+        for s in root.segs: Rectangle {
+            x: s.from * root.width;
+            y: 0;
+            width: max(2px, (s.to - s.from) * root.width - (s.to < 0.9999 ? 2px : 0px));
+            height: root.height;
+            background: s.tone == "loading" ? Theme.border : Tone.fg(s.tone);
+        }
+    }
+}
+
+// One legend entry: "● 13 clean".
+component LegendItem {
+    in property <HealthSeg> seg;
+    min-width: row.preferred-width;
+    preferred-width: row.preferred-width;
+    height: 11.5px * 1.45;
+    row := HorizontalLayout {
+        spacing: 5px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 7px;
+                height: 7px;
+                border-radius: 3.5px;
+                background: root.seg.tone == "loading" ? Theme.border-strong : Tone.fg(root.seg.tone);
+            }
+        }
+        Text {
+            text: root.seg.n;
+            font-size: 11.5px;
+            font-weight: 600;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.seg.label;
+            font-size: 11.5px;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The status card: how many repos are clean, the bar and its legend, then the sync line
+// (last fetch, what's behind or stale) with Fetch all or Pull all.
+component StatusCard {
+    in property <WsHealth> h;
+    in property <bool> loading;
+    property <bool> all-clean: !root.loading && root.h.repos > 0 && root.h.clean == root.h.repos;
+    property <string> label: root.h.repos == 0 ? (root.h.folders == 1 ? "folder, not a git repo" : "folders, none of them a git repo")
+        : root.loading ? "of " + root.h.repos + " repos checked"
+        : root.all-clean ? (root.h.repos == 1 ? "repo, clean" : "repos, all clean")
+        : "of " + root.h.repos + (root.h.repos == 1 ? " repo clean" : " repos clean");
+    property <string> bulk: WorkspaceApi.bulk-kind;
+    property <bool> pull: root.h.behind > 0;
+    min-height: col.min-height;
+    preferred-height: col.preferred-height;
+    CardBg {
+        width: parent.width;
+        height: parent.height;
+    }
+    col := VerticalLayout {
+        padding: 13px;
+        spacing: 10px;
+        // the headline: the big number and what it counts
+        HorizontalLayout {
+            spacing: 7px;
+            Text {
+                height: 22px * 1.1;
+                text: root.h.repos == 0 ? root.h.folders : root.loading ? root.h.read : root.all-clean ? root.h.repos : root.h.clean;
+                font-family: Theme.font-display;
+                font-size: 22px;
+                font-weight: 700;
+                letter-spacing: -0.44px;
+                color: Theme.text;
+                vertical-alignment: center;
+            }
+            VerticalLayout {
+                alignment: end;
+                padding-bottom: 2px;
+                horizontal-stretch: 1;
+                Text {
+                    text: root.label;
+                    font-size: 12.5px;
+                    color: Theme.text-secondary;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            if root.all-clean: VerticalLayout {
+                alignment: center;
+                Icon {
+                    source: Icons.circle-check;
+                    size: 18px;
+                    tint: Theme.ok;
+                }
+            }
+            if root.loading: VerticalLayout {
+                alignment: center;
+                Spinner {
+                    size: 15px;
+                    tint: Theme.text-muted;
+                }
+            }
+        }
+        if root.h.repos > 0: HealthBar {
+            segs: root.h.segments;
+        }
+        if root.h.repos > 0: Rectangle {
+            min-height: legend.min-height;
+            preferred-height: legend.preferred-height;
+            legend := FlexboxLayout {
+                spacing-horizontal: 12px;
+                spacing-vertical: 4px;
+                for s in root.h.segments: LegendItem {
+                    seg: s;
+                }
+            }
+        }
+        if root.h.repos > 0 && root.h.folders > 0: Text {
+            text: root.h.folders == 1 ? "And 1 folder that isn't a git repo." : "And " + root.h.folders + " folders that aren't git repos.";
+            font-size: 11.5px;
+            color: Theme.text-muted;
+            height: 11.5px * 1.45;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        // the sync line
+        if root.h.remotes > 0: Rectangle {
+            height: 1px;
+            background: Theme.border;
+        }
+        if root.h.remotes > 0: HorizontalLayout {
+            spacing: 9px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: Theme.r-md;
+                    background: Tone.soft(root.pull ? "teal" : "accent");
+                    Icon {
+                        source: root.pull ? Icons.arrow-down-to-line : Icons.cloud-download;
+                        size: 15px;
+                        tint: Tone.fg(root.pull ? "teal" : "accent");
+                    }
+                }
+            }
+            sync := Rectangle {
+                horizontal-stretch: 1;
+                min-width: 0;
+                min-height: sync-col.min-height;
+                preferred-height: sync-col.preferred-height;
+                sync-col := VerticalLayout {
+                    alignment: center;
+                    Text {
+                        height: 12.5px * 1.4;
+                        text: root.h.fetched;
+                        font-size: 12.5px;
+                        font-weight: Theme.medium;
+                        color: Theme.text;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if root.h.stale != "": Text {
+                        height: 11px * 1.4;
+                        text: root.h.stale;
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+                sync-ta := TouchArea { }
+                // which repos are stale, and when each fetched last
+                TipTrigger {
+                    text: root.h.stale-tip;
+                    hovered: sync-ta.has-hover;
+                    origin: sync.absolute-position;
+                    owner-width: sync.width;
+                    owner-height: sync.height;
+                    mouse-x: sync-ta.mouse-x;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Button {
+                    size: ButtonSize.small;
+                    icon: root.pull ? Icons.arrow-down-to-line : Icons.cloud-download;
+                    text: root.bulk == "fetch" ? "Fetching " + WorkspaceApi.bulk-done + "/" + WorkspaceApi.bulk-total
+                        : root.bulk == "pull" ? "Pulling " + WorkspaceApi.bulk-done + "/" + WorkspaceApi.bulk-total
+                        : root.pull ? "Pull all" : "Fetch all";
+                    busy: root.bulk != "";
+                    enabled: root.bulk == "";
+                    tooltip: root.pull ? "Fast-forward every repo and submodule that's on a branch with an upstream (archived ones are skipped). Never merges, never overwrites local changes."
+                        : "Fetch every repo and submodule that has a remote (archived ones are skipped). Files and branches don't change.";
+                    clicked => {
+                        WorkspaceApi.run-all(root.pull ? "pull" : "fetch");
+                    }
+                }
+            }
+        }
+    }
+}
+
+// A small toned tag of a "Needs attention" row (a Pill at 18 px).
+component Chip {
+    in property <AttnChip> chip;
+    min-width: row.preferred-width;
+    preferred-width: row.preferred-width;
+    height: 18px;
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: Tone.border(root.chip.tone);
+        background: Tone.soft(root.chip.tone);
+    }
+    row := HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        Text {
+            text: root.chip.text;
+            font-size: 10.5px;
+            font-weight: Theme.medium;
+            color: Tone.fg(root.chip.tone);
+            vertical-alignment: center;
+        }
+    }
+}
+
+// The branch a row is on when it isn't the default one: the list's branch pill at the chips'
+// 18 px, with the whole name (elided only past the row's width).
+component BranchChip {
+    in property <string> branch;
+    min-width: 40px;
+    preferred-width: row.preferred-width;
+    height: 18px;
+    Rectangle {
+        border-radius: self.height / 2;
+        border-width: 1px;
+        border-color: Theme.border;
+        background: Theme.bg-surface;
+    }
+    row := HorizontalLayout {
+        padding-left: 7px;
+        padding-right: 7px;
+        spacing: 4px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.git-branch;
+                size: 11px;
+                tint: Theme.text-secondary;
+            }
+        }
+        Text {
+            text: root.branch;
+            font-family: Theme.mono;
+            font-size: 10.5px;
+            font-weight: Theme.medium;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+}
+
+// A "Needs attention" row: the project, its issues as chips (and its branch), click to open.
+component AttnItem {
+    in property <AttentionRow> item;
+    callback clicked();
+    property <bool> hovered: ta.has-hover;
+    property <bool> pressed: ta.pressed;
+    // .attention button:hover { transform: translateX(2px) } (90 ms), here the chevron's, in
+    // whole pixels
+    property <length> nudge-raw: root.hovered ? 2px : 0;
+    animate nudge-raw { duration: Theme.d90; easing: Ease.out; }
+    min-height: col.min-height + 18px;
+    preferred-height: col.preferred-height + 18px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.item.title;
+    accessible-description: root.item.meta;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: root.hovered ? Theme.border-strong : Theme.border;
+        background: root.pressed ? Theme.bg-active : root.hovered ? Theme.bg-hover : Theme.bg-surface;
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
+    }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        padding-top: 9px;
+        padding-bottom: 9px;
+        spacing: 9px;
+        VerticalLayout {
+            alignment: start;
+            Rectangle {
+                width: 24px;
+                height: 24px;
+                border-radius: 6px;
+                background: Tone.soft(root.item.tone);
+                Icon {
+                    source: Icons.folder-git-2;
+                    size: 14px;
+                    tint: Tone.fg(root.item.tone);
+                }
+            }
+        }
+        col := VerticalLayout {
+            horizontal-stretch: 1;
+            min-width: 0;
+            spacing: 4px;
+            Text {
+                height: 12.5px * 1.4;
+                text: root.item.title;
+                font-size: 12.5px;
+                font-weight: Theme.medium;
+                color: Theme.text;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            FlexboxLayout {
+                spacing-horizontal: 4px;
+                spacing-vertical: 4px;
+                for c in root.item.chips: Chip {
+                    chip: c;
+                }
+                // shrinks to the line (flex-shrink) and elides
+                if root.item.branch != "": BranchChip {
+                    branch: root.item.branch;
+                }
+            }
+        }
+        Rectangle {
+            width: 13px;
+            Icon {
+                x: Px.snap(root.nudge-raw, 1phx);
+                y: (parent.height - self.height) / 2;
+                source: Icons.chevron-right;
+                size: 13px;
+                tint: root.hovered ? Theme.text-secondary : Theme.text-muted;
+                tint-duration: root.hovered ? 0ms : Theme.dur-fast;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    TipTrigger {
+        text: root.item.meta;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// A folder that isn't managed yet, with Adopt (in place).
+component LooseItem {
+    in property <LooseRow> item;
+    in property <bool> first;
+    height: 44px;
+    if !root.first: Rectangle {
+        x: 12px;
+        y: 0;
+        width: root.width - 24px;
+        height: 1px;
+        background: Theme.border;
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 10px;
+        spacing: 9px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.folder-search;
+                size: 15px;
+                tint: Theme.warn;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0;
+            Text {
+                height: 12.5px * 1.4;
+                text: root.item.folder;
+                font-size: 12.5px;
+                font-weight: Theme.medium;
+                color: Theme.text;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                height: 11px * 1.4;
+                text: root.item.sub;
+                font-size: 11px;
+                color: Theme.text-muted;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Button {
+                text: "Adopt";
+                size: ButtonSize.small;
+                tooltip: "Give it Hangar metadata (an ID, categories, a name). Its files don't change.";
+                clicked => {
+                    WorkspaceApi.adopt-in-place(root.item.path);
+                }
+            }
+        }
+    }
+}
+
+// One commit of the recent activity: a timeline dot in the project's section colour, the
+// summary and when, then the project and the author. Click to open the project.
+component ActivityItem {
+    in property <ActivityRow> item;
+    in property <bool> first;
+    in property <bool> last;
+    callback clicked();
+    property <bool> hovered: ta.has-hover;
+    property <bool> pressed: ta.pressed;
+    property <color> fill: root.pressed ? Theme.bg-active : root.hovered ? Theme.bg-hover : transparent;
+    height: 46px;
+    accessible-role: AccessibleRole.button;
+    accessible-label: root.item.summary;
+    accessible-description: root.item.title + ", " + root.item.author + ", " + root.item.ago;
+    accessible-action-default => {
+        root.clicked();
+    }
+    Rectangle {
+        x: 4px;
+        width: root.width - 8px;
+        border-radius: Theme.r-md;
+        background: root.fill;
+        animate background { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
+    }
+    // the timeline: a line through the dots, from the first dot to the last
+    Rectangle {
+        x: 18px;
+        y: root.first ? root.height / 2 : 0;
+        width: 1px;
+        height: (root.first || root.last) ? root.height / 2 : root.height;
+        background: (root.first && root.last) ? transparent : Theme.border;
+    }
+    // the dot, with a ring of the row's colour that cuts the line
+    Rectangle {
+        x: 12.5px;
+        y: root.height / 2 - 6px;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        // opaque (it hides the line under the dot), then the row's fill
+        background: Theme.bg-surface;
+        Rectangle {
+            border-radius: 6px;
+            background: root.fill;
+            animate background { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
+        }
+    }
+    Rectangle {
+        x: 14.5px;
+        y: root.height / 2 - 4px;
+        width: 8px;
+        height: 8px;
+        border-radius: 4px;
+        background: Tone.fg(root.item.tone);
+    }
+    HorizontalLayout {
+        padding-left: 32px;
+        padding-right: 12px;
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            min-width: 0;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    horizontal-stretch: 1;
+                    min-width: 0;
+                    height: 12.5px * 1.4;
+                    text: root.item.summary;
+                    font-size: 12.5px;
+                    color: Theme.text;
+                    overflow: elide;
+                    vertical-alignment: center;
+                }
+                Text {
+                    height: 12.5px * 1.4;
+                    text: root.item.ago;
+                    font-size: 11px;
+                    color: Theme.text-muted;
+                    vertical-alignment: center;
+                }
+            }
+            Text {
+                height: 11px * 1.4;
+                text: root.item.title + " · " + root.item.author;
+                font-size: 11px;
+                color: Theme.text-secondary;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    TipTrigger {
+        text: root.item.when;
+        hovered: ta.has-hover;
+        origin: root.absolute-position;
+        owner-width: root.width;
+        owner-height: root.height;
+        mouse-x: ta.mouse-x;
+    }
+}
+
+// One "<kbd>Ctrl+F</kbd> Search" of the shortcut line.
+component KbdItem {
+    in property <string> key;
+    in property <string> text;
+    min-width: row.preferred-width;
+    preferred-width: row.preferred-width;
+    height: 11.5px * 1.45;
+    row := HorizontalLayout {
+        spacing: 4px;
+        if root.key != "": VerticalLayout {
+            alignment: center;
+            Kbd {
+                text: root.key;
+            }
+        }
+        Text {
+            text: root.text;
+            font-size: 11px;
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Summary({ ws }): the workspace overview. Its data is WorkspaceApi's (health, attention,
+// loose, activity); `ws` names the workspace and its folder.
+export component Summary {
+    in property <WorkspaceView> ws;
+    in property <string> short-path;
+    in property <bool> compact;
+    // drawn this much lower (the inspector holds a page in place while it crossfades)
+    in property <length> shift;
+    // .dsec stays 18 px in a short window, as in the project panel
+    property <length> gap: 18px;
+    property <bool> scanning: WorkspaceApi.loading && App.projects.length == 0;
+    property <bool> empty: !WorkspaceApi.loading && App.projects.length == 0;
+    property <WsHealth> h: WorkspaceApi.health;
+    property <bool> loading: WorkspaceApi.attention-loading;
+    // "Show N more" under Needs attention
+    property <bool> all-attention;
+    // (explicit: a layout moved with `y` no longer sizes its parent)
+    min-height: page.min-height;
+    preferred-height: page.preferred-height;
+    page := VerticalLayout {
+        y: root.shift;
+        width: root.width;
+        height: root.height;
+        alignment: start;
+        // ---- header: name, folder, launchers ----
+        WsTitle {
+            text: root.ws.config.name;
+        }
+        Rectangle {
+            height: 8px;
+        }
+        PathBar {
+            text: root.short-path;
+            tooltip: root.ws.root + "\nClick to copy";
+            clicked => {
+                WorkspaceApi.copy-path(root.ws.root);
+            }
+        }
+        Rectangle {
+            height: 10px;
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            MiniLauncher {
+                brand: #ffc83d;
+                icon: Icons.explorer-app;
+                title: "Explorer";
+                hint: "Open the workspace folder in Explorer";
+                clicked => {
+                    WorkspaceApi.open("explorer", root.ws.root);
+                }
+            }
+            MiniLauncher {
+                brand: #2c9cf0;
+                icon: App.icons.has-vscode ? App.icons.vscode : Icons.vscode-app;
+                title: "VS Code";
+                enabled: WorkspaceApi.has-vscode;
+                hint: WorkspaceApi.has-vscode ? "Open the workspace folder in VS Code" : "VS Code wasn't found. See Settings → Environment.";
+                clicked => {
+                    WorkspaceApi.open("vscode", root.ws.root);
+                }
+            }
+            MiniLauncher {
+                brand: #4cc2ff;
+                icon: Icons.terminal-app;
+                title: "Terminal";
+                enabled: WorkspaceApi.has-terminal;
+                hint: WorkspaceApi.has-terminal ? "Open a terminal in the workspace folder" : "No terminal found. See Settings → Environment.";
+                clicked => {
+                    WorkspaceApi.open("terminal", root.ws.root);
+                }
+            }
+        }
+        Rectangle {
+            height: 15px;
+            Rectangle {
+                y: parent.height - 1px;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+
+        // ---- the first scan, or nothing in the workspace yet ----
+        if root.scanning: VerticalLayout {
+            padding-top: root.gap;
+            SpinHint {
+                text: "Reading the workspace…";
+            }
+        }
+        if root.empty: VerticalLayout {
+            padding-top: root.gap;
+            Rectangle {
+                min-height: empty-col.min-height;
+                preferred-height: empty-col.preferred-height;
+                CardBg {
+                    width: parent.width;
+                    height: parent.height;
+                }
+                empty-col := VerticalLayout {
+                    padding: 17px;
+                    spacing: 10px;
+                    alignment: start;
+                    Rectangle {
+                        width: 36px;
+                        height: 36px;
+                        border-radius: Theme.r-lg;
+                        background: Theme.accent-soft;
+                        Icon {
+                            source: Icons.folder-plus;
+                            size: 18px;
+                            tint: Theme.accent;
+                        }
+                    }
+                    Text {
+                        text: "No projects yet";
+                        font-size: 13.5px;
+                        font-weight: 600;
+                        color: Theme.text;
+                    }
+                    // (Add project is right there: the list's empty state and the sidebar)
+                    Text {
+                        text: "Clone a repo from GitHub, start a new project or import a folder with Add project. Their status, what needs attention and the latest commits show up here.";
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                        min-width: 0;
+                        line-height-factor: Theme.lh-150;
+                    }
+                }
+            }
+        }
+
+        if !root.scanning && !root.empty: VerticalLayout {
+            alignment: start;
+            // ---- Status ----
+            if root.h.active > 0: SecRow {
+                text: "STATUS";
+                gap: root.gap;
+            }
+            if root.h.active > 0: StatusCard {
+                h: root.h;
+                loading: root.loading;
+            }
+
+            // ---- Needs attention ----
+            if root.h.repos > 0: SecRow {
+                text: "NEEDS ATTENTION";
+                count: WorkspaceApi.attention.length > 0 ? "" + WorkspaceApi.attention.length : "";
+                busy: root.loading;
+                gap: root.gap;
+            }
+            if root.h.repos > 0 && WorkspaceApi.attention.length == 0: Rectangle {
+                min-height: hint-col.min-height;
+                preferred-height: hint-col.preferred-height;
+                CardBg {
+                    width: parent.width;
+                    height: parent.height;
+                }
+                hint-col := HorizontalLayout {
+                    padding: 13px;
+                    spacing: 9px;
+                    if !root.loading: VerticalLayout {
+                        alignment: start;
+                        Icon {
+                            source: Icons.circle-check;
+                            size: 16px;
+                            tint: Theme.ok;
+                        }
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        min-width: 0;
+                        text: root.loading ? "Checking repos…" : "Nothing to do: everything active is committed, pushed and on its default branch.";
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                        line-height-factor: Theme.lh-150;
+                    }
+                }
+            }
+            if WorkspaceApi.attention.length > 0: VerticalLayout {
+                spacing: 5px;
+                for a in root.all-attention ? WorkspaceApi.attention : WorkspaceApi.attention-top: AttnItem {
+                    item: a;
+                    clicked => {
+                        WorkspaceApi.select-from-summary(a.key);
+                    }
+                }
+            }
+            if WorkspaceApi.attention.length > WorkspaceApi.attention-top.length: HorizontalLayout {
+                padding-top: 8px;
+                alignment: start;
+                TextLink {
+                    text: root.all-attention ? "Show fewer" : "Show " + (WorkspaceApi.attention.length - WorkspaceApi.attention-top.length) + " more";
+                    clicked => {
+                        root.all-attention = !root.all-attention;
+                    }
+                }
+            }
+
+            // ---- Not managed yet ----
+            if WorkspaceApi.loose-count > 0: SecRow {
+                text: "NOT MANAGED YET";
+                count: WorkspaceApi.loose-count;
+                gap: root.gap;
+            }
+            if WorkspaceApi.loose-count > 0: Rectangle {
+                height: WorkspaceApi.loose.length * 44px;
+                CardBg {
+                    width: parent.width;
+                    height: parent.height;
+                }
+                for l[i] in WorkspaceApi.loose: LooseItem {
+                    y: i * 44px;
+                    width: parent.width;
+                    item: l;
+                    first: i == 0;
+                }
+            }
+            if WorkspaceApi.loose-count > WorkspaceApi.loose.length: HorizontalLayout {
+                padding-top: 8px;
+                alignment: start;
+                TextLink {
+                    text: "Show all " + WorkspaceApi.loose-count + " folders";
+                    clicked => {
+                        WorkspaceApi.set-view({ kind: ViewKind.unmanaged, section: Section.projects, category: "" });
+                    }
+                }
+            }
+
+            // ---- Recent activity ----
+            if WorkspaceApi.activity.length > 0: SecRow {
+                text: "RECENT ACTIVITY";
+                gap: root.gap;
+            }
+            if WorkspaceApi.activity.length > 0: Rectangle {
+                height: WorkspaceApi.activity.length * 46px + 8px;
+                CardBg {
+                    width: parent.width;
+                    height: parent.height;
+                }
+                for a[i] in WorkspaceApi.activity: ActivityItem {
+                    y: 4px + i * 46px;
+                    width: parent.width;
+                    item: a;
+                    first: i == 0;
+                    last: i == WorkspaceApi.activity.length - 1;
+                    clicked => {
+                        WorkspaceApi.select-from-summary(a.key);
+                    }
+                }
+            }
+        }
+
+        // ---- shortcuts, one quiet line ----
+        Rectangle {
+            height: root.gap;
+        }
+        Rectangle {
+            min-height: kb.min-height;
+            preferred-height: kb.preferred-height;
+            kb := FlexboxLayout {
+                spacing-horizontal: 12px;
+                spacing-vertical: 6px;
+                KbdItem {
+                    key: "Ctrl+F";
+                    text: "Search";
+                }
+                KbdItem {
+                    key: "Ctrl+N";
+                    text: "Add";
+                }
+                KbdItem {
+                    key: "F5";
+                    text: "Refresh";
+                }
+                KbdItem {
+                    text: "Right-click a row for actions";
+                }
+            }
+        }
+    }
+}

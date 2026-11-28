@@ -130,12 +130,82 @@ export struct DetailView {
     has-sub-issues: bool,
 }
 
-// Summary's "Needs attention" list.
+// ---- Summary (the workspace overview when nothing is selected; not in React) ----
+
+// One issue of a "Needs attention" row, drawn as a small pill (the details are in the row's
+// tooltip, AttentionRow.meta).
+export struct AttnChip {
+    text: string,
+    // a Pill tone: danger / warn / accent / teal / violet / "" (neutral)
+    tone: string,
+}
+
+// A project with something to do: uncommitted or unpushed work, behind or diverged from its
+// upstream, a detached HEAD, a branch that isn't the default one, submodule work.
 export struct AttentionRow {
     key: string,
     title: string,
-    // "2 changed · 1 unpushed · submodules"
+    // its issues in a line ("2 changed · 1 unpushed"), for the accessible description
     meta: string,
+    // the worst issue's tone (the row's icon)
+    tone: string,
+    chips: [AttnChip],
+    // the branch when it isn't the default one ("" = none), drawn as a BranchPill
+    branch: string,
+    branch-tip: string,
+}
+
+// One part of the status bar and its legend: the active repos in one state, each repo counted
+// once by its worst state. `from` / `to` are its share of the bar (0..1).
+export struct HealthSeg {
+    // a Tone name, or "loading" (statuses still coming in)
+    tone: string,
+    label: string,
+    n: int,
+    from: float,
+    to: float,
+}
+
+// The status card: active (not archived) projects, their git repos by state, and how fresh the
+// remote-tracking branches are (FETCH_HEAD times).
+export struct WsHealth {
+    active: int,
+    repos: int,
+    // statuses read so far (ok or failed)
+    read: int,
+    clean: int,
+    // active folders that aren't git repos
+    folders: int,
+    segments: [HealthSeg],
+    // repos with a remote; "Fetched 25 min ago" (the latest fetch), "" without remotes
+    remotes: int,
+    fetched: string,
+    // repos with a remote not fetched in the last day ("" = none), and their names
+    stale: string,
+    stale-tip: string,
+    // repos behind their upstream that can fast-forward (not diverged): Pull all helps
+    behind: int,
+}
+
+// The latest commit of an active project (Summary's recent activity).
+export struct ActivityRow {
+    key: string,
+    title: string,
+    summary: string,
+    author: string,
+    // relTime and the full date (tooltip)
+    ago: string,
+    when: string,
+    // the project's section tone (its dot): projects / reference
+    tone: string,
+}
+
+// A folder without Hangar metadata (Summary's "Not managed yet").
+export struct LooseRow {
+    path: string,
+    folder: string,
+    // "Projects · git repo" / "Reference · folder"
+    sub: string,
 }
 
 export global WorkspaceApi {
@@ -177,7 +247,15 @@ export global WorkspaceApi {
     in-out property <DetailView> detail-view;
     // Summary: projects needing attention, and whether statuses are still coming in
     in-out property <[AttentionRow]> attention;
+    // its first few (the rest behind "Show N more")
+    in-out property <[AttentionRow]> attention-top;
     in-out property <bool> attention-loading;
+    in-out property <WsHealth> health;
+    // the latest commits, newest first
+    in-out property <[ActivityRow]> activity;
+    // folders not managed yet: the first few, and how many there are
+    in-out property <[LooseRow]> loose;
+    in-out property <int> loose-count;
     // shortPath(ws.root, 36)
     in-out property <string> ws-short-path;
 
@@ -246,6 +324,8 @@ export global WorkspaceApi {
     callback move(string, Section);
     callback unarchive(string);
     callback adopt(string);
+    // Summary's Adopt: the folder gets its metadata and the overview stays
+    callback adopt-in-place(string);
     // CategoryPicker onChange: toggle category `id` on project `path`
     callback toggle-category(string, string);
     callback copy-path(string);

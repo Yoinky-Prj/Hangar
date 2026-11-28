@@ -44,8 +44,9 @@ app/
   Cargo.toml, build.rs      slint-build of ui/main.slint (+ a size guard), the exe icon
   vendor/                   Slint's software renderer with Chrome's text gamma (HANGAR-PATCH.md)
   .cargo/config.toml        RUST_MIN_STACK for rustc (Slint's generated code is deep)
-  assets/                   app icons, hangar.rc
+  assets/                   app icons (app-icon.svg is the source), hangar.rc
   tools/gen-icons.tsx       generates ui/icons/** and ui/kit/icons.slint from lucide-react
+  tools/brand-icons.ps1     renders ui/shell/brand/ (the chrome's app icon, one bitmap per scale)
   measure/                  resize / memory measuring scripts, shot.ps1
   ui/
     main.slint              AppWindow: routes, floating layers, shortcuts, exports for Rust
@@ -154,8 +155,10 @@ Debug-only switches (release builds ignore them): `HANGAR_DRIVE=<folder>` (src/d
 clicks, keys, `snap` / `snapat`, `at MS LINE`, per window; also in a release build made with
 `--features drive`, for measuring without desktop input), `HANGAR_FAKE_GITHUB=1` and `HANGAR_PICK_FOLDER=<path>`
 (add-project), `HANGAR_SETTINGS=<tab>[,state...]` (settings/preview.rs), `HANGAR_TEST_*`
-(start/testing.rs), `HANGAR_FRAMELOG=<file>` (src/framelog.rs: every pointer move and every
-rendered frame with its render time; also in a release build made with `--features framelog`).
+(start/testing.rs), `HANGAR_TEST_STATUS_DELAY=<ms>` (workspace: slows each git status read,
+to see the loading states), `HANGAR_FRAMELOG=<file>` (src/framelog.rs: every pointer move and
+every rendered frame with its render time; also in a release build made with `--features
+framelog`). `SLINT_SCALE_FACTOR=1.5` (Slint's own) renders at another display scale.
 
 ## Backend bridge (`src/bridge.rs`, `src/jobs.rs`)
 
@@ -302,7 +305,11 @@ content fades in, rows open and close.
   Add project's body (a tab); main.slint has one for the window (a new screen or workspace). Use
   it only where the whole context changes: it blanks the area for a frame. The inspector instead
   crossfades between the summary and a project (both pages in one `GridLayout` cell,
-  workspace-screen.slint) and swaps another project in place; a view switch doesn't fade.
+  workspace-screen.slint) and swaps another project in place; a view switch doesn't fade. The
+  page that comes in starts at the panel's top (`ScrollArea.jump-to(0)`, no glide) while the one
+  fading out stays where it was (`summary-shift` draws the summary lower or higher for the fade);
+  the pages follow `shown-kind`, which the change handler sets with `crossing`, so the outgoing
+  page stays the same instance.
 - **Smooth scrolling** (`ScrollArea`): wheel notches and `page` / `scroll-by` / `scroll-home` /
   `scroll-end` / `reveal` glide to a target (`Theme.scroll`, `Ease.scroll`) and retarget from where
   the content is; steps under half a notch (touchpads), the dragged thumb and resize clamps follow
@@ -316,7 +323,8 @@ content fades in, rows open and close.
 
 **Icons**: `Icons.<name>` for every lucide icon imported in `src/components` (48), plus
 hand-made glyphs (`hangar-mark`, `github-mark`, `explorer-app`, `terminal-app`, `vscode-app`,
-`win-min` / `win-max` / `win-restore` / `win-close`, `check-mark`) and rotation frames
+`win-min` / `win-max` / `win-restore` / `win-close`, `check-mark`; the window chrome's brand
+is the full-colour app icon instead, `ui/shell/brand/`) and rotation frames
 (`loader-circle-frames`, `chevron-right-frames`, `chevron-down-frames`). Another lucide
 icon: import it in a React file or add it to `EXTRA` in `tools/gen-icons.tsx` and run
 `bun app/tools/gen-icons.tsx` from the repo root (after `bun install`); that's a foundation
@@ -382,6 +390,20 @@ file, so ask, or put an SVG in your area folder.
   selections glide, replaced content fades in, submodule rows open and close, hover appears
   at once (see the kit section); React unmounts and snaps. Add project's History hint keeps the taller
   wording's height (React's dialog jumped by a line when the option changed).
+- Deliberate: the top bar and the start screens' title bar show the app icon (28 / 16 px, a
+  pre-rendered bitmap per display scale: the software renderer samples a bitmap drawn at
+  another size, and would rasterize an SVG again on every frame), not the flat mark.
+- Deliberate: the workspace overview (the right panel with nothing selected,
+  `areas/workspace/summary.slint` + `summary.rs`) isn't React's Summary, whose count tiles
+  repeated the sidebar. It shows the workspace folder's launchers, the active repos by state
+  on one bar with the last fetch (hangar-core `GitStatus.last_fetch`: FETCH_HEAD's time) and
+  Fetch all / Pull all, Needs attention with the reasons (changes, unpushed, behind, diverged,
+  detached, no upstream, another branch than the default, submodule work), folders to adopt in
+  place, and the latest commits. The page that comes in starts at the panel's top when it
+  switches between the overview and a project (the one fading out keeps its place). It follows
+  the motion rules: everything in it changes in place, hover at once in and fading out, the
+  launcher lift and the attention chevron in whole pixels, and long names elide or wrap
+  anywhere without widening the panel.
 
 ## Windows, second launch and packaging hooks
 
@@ -398,7 +420,7 @@ file, so ask, or put an SVG in your area folder.
 - `assets/hangar.rc` is a template: build.rs fills in the icon path and the Cargo version
   (VERSIONINFO with the Tauri exe's fields), so `packaging/build-release.ps1` can check it.
 - Release profile: fat LTO, codegen-units 1, strip, panic abort, software renderer only:
-  23.5 MB (23.2 before the transitions). Thin LTO was 1.1 MB bigger, the OpenGL renderer 0.8 MB, the gallery 1.8 MB;
+  24.0 MB (23.5 before the workspace overview and the brand bitmaps, 23.2 before the transitions). Thin LTO was 1.1 MB bigger, the OpenGL renderer 0.8 MB, the gallery 1.8 MB;
   opt-level "s" for the generated UI code would save ~4 MB more but makes a resize frame
   20-40 % slower, so it isn't used. Tauri's exe is 8.2 MB (the UI is a 375 KB JS bundle run
   by the separately installed WebView2).
@@ -427,7 +449,7 @@ file, so ask, or put an SVG in your area folder.
   generated Rust exponentially: one easing helper produced 104 MB of Rust and rustc took all
   64 GB of RAM. Pass intermediate results through `let`. `build.rs` stops at 40 MB of
   generated code (it is named after the root file: `main.rs` in release builds,
-  `with-gallery.rs` in debug ones); the UI is ~24 MB today, ~29 MB with the gallery.
+  `with-gallery.rs` in debug ones); the UI is ~26 MB today, ~31 MB with the gallery.
 - rustc overflows its stack on the generated code without `RUST_MIN_STACK`
   (`.cargo/config.toml` sets it).
 - Reserved property names on components: `padding*`, `row`, `focus()` and `clear-focus()`

@@ -45,6 +45,29 @@ component WinButton inherits Rectangle {
     }
 }
 
+// The app icon (assets/app-icon.svg, the taskbar's and the start screen's), 28 px in the top
+// bar or 16 px (`small`) in the title bar. One bitmap per display scale (tools/brand-icons.ps1):
+// the software renderer samples a bitmap drawn at another size (soft or jagged), and an SVG
+// source would be rasterized again on every frame. A scale between two steps takes the smaller.
+component BrandIcon inherits Image {
+    in property <bool> small;
+    // the window's scale factor (1 phx = 1 physical pixel)
+    property <float> sf: 1px / 1phx;
+    property <int> step: root.sf < 1.12 ? 0 : root.sf < 1.37 ? 1 : root.sf < 1.62 ? 2 : root.sf < 1.87 ? 3
+        : root.sf < 2.12 ? 4 : root.sf < 2.37 ? 5 : root.sf < 2.75 ? 6 : 7;
+    width: root.small ? 16px : 28px;
+    height: self.width;
+    image-rendering: smooth;
+    source: root.small ? (root.step == 0 ? @image-url("brand/app-icon-16.png") : root.step == 1 ? @image-url("brand/app-icon-20.png")
+        : root.step == 2 ? @image-url("brand/app-icon-24.png") : root.step == 3 ? @image-url("brand/app-icon-28.png")
+        : root.step == 4 ? @image-url("brand/app-icon-32.png") : root.step == 5 ? @image-url("brand/app-icon-36.png")
+        : root.step == 6 ? @image-url("brand/app-icon-40.png") : @image-url("brand/app-icon-48.png"))
+        : (root.step == 0 ? @image-url("brand/app-icon-28.png") : root.step == 1 ? @image-url("brand/app-icon-35.png")
+        : root.step == 2 ? @image-url("brand/app-icon-42.png") : root.step == 3 ? @image-url("brand/app-icon-49.png")
+        : root.step == 4 ? @image-url("brand/app-icon-56.png") : root.step == 5 ? @image-url("brand/app-icon-63.png")
+        : root.step == 6 ? @image-url("brand/app-icon-70.png") : @image-url("brand/app-icon-84.png"));
+}
+
 // <WindowControls />: minimize, maximize / restore, close.
 export component WindowControls {
     in property <Preview> preview-min: Preview.none;
@@ -103,10 +126,8 @@ export component TitleBar {
             spacing: 8px;
             VerticalLayout {
                 alignment: center;
-                Icon {
-                    source: Icons.hangar-mark;
-                    size: 16px;
-                    tint: Theme.accent;
+                BrandIcon {
+                    small: true;
                 }
             }
             Text {
@@ -203,38 +224,34 @@ export component TopBar {
     Rectangle {
         background: Theme.bg-app;
     }
-    // .topbar-left: brand / switcher
+    // .topbar-left: brand / switcher. 2 px left of the grid's 12 px: the icon's tile is inset
+    // 1/16 of its 28 px, so it lines up where the old 24 px tile was, and "Hangar" too.
     HorizontalLayout {
-        x: 12px;
-        width: root.left-w;
+        x: 10px;
+        width: root.left-w + 2px;
         spacing: 6px;
         alignment: start;
-        // .brand: logo tile + "Hangar"
+        // .brand: the app icon + "Hangar"
         HorizontalLayout {
-            spacing: 7px;
+            spacing: 5px;
             VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    width: 24px;
-                    height: 24px;
-                    border-radius: 7px;
-                    background: @linear-gradient(155deg, Theme.logo-top 0%, Theme.accent-solid 100%);
-                    drop-shadow-offset-y: 2px;
-                    drop-shadow-blur: 6px;
-                    drop-shadow-color: Theme.accent-solid-glow;
-                    // inset 0 1px 0 rgba(255, 255, 255, .28)
+                    width: 28px;
+                    height: 28px;
+                    // a soft shadow under the icon's rounded tile
                     Rectangle {
-                        x: 3px;
-                        y: 0;
-                        width: parent.width - 6px;
-                        height: 1px;
-                        background: rgba(255, 255, 255, 0.28);
+                        x: 28px / 16;
+                        y: 28px / 16;
+                        width: 28px * 14 / 16;
+                        height: self.width;
+                        border-radius: 28px * 0.227;
+                        background: #2a6ff0;
+                        drop-shadow-offset-y: 1px;
+                        drop-shadow-blur: 4px;
+                        drop-shadow-color: Theme.dark ? rgba(0, 0, 0, 0.45) : Theme.accent-solid.with-alpha(0.22);
                     }
-                    Icon {
-                        source: Icons.hangar-mark;
-                        size: 15px;
-                        tint: #ffffff;
-                    }
+                    BrandIcon { }
                 }
             }
             Text {

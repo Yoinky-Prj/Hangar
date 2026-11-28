@@ -2,7 +2,7 @@
 // with its view bar, and the right-hand panel; plus the row context menu.
 // Grid (workspace.css .shell): 42 px bar, columns 222 / 1fr / 364 (200 / 1fr / 300 at a
 // window 1140 px or narrower).
-import { Theme, Ease, Tone, Icons, Icon, Spinner, Button, ButtonKind, ButtonGroup, ScrollArea, ContextMenu, Dot, FocusOutline, FocusState, TipTrigger } from "../../kit/kit.slint";
+import { Theme, Ease, Px, Tone, Icons, Icon, Spinner, Button, ButtonKind, ButtonGroup, ScrollArea, ContextMenu, Dot, FocusOutline, FocusState, TipTrigger } from "../../kit/kit.slint";
 import { App } from "../../shell/app.slint";
 import { TopBar } from "../../shell/chrome.slint";
 import { Section, AccountState, ProjectEntry, Category } from "../../api/types.slint";
@@ -10,7 +10,8 @@ import { WorkspaceApi, DetailKind, ViewKind } from "api.slint";
 import { WsIcons } from "common.slint";
 import { Sidebar } from "sidebar.slint";
 import { ProjectList } from "project-list.slint";
-import { DetailPanel, SubmoduleDetail, Summary } from "detail-panel.slint";
+import { DetailPanel, SubmoduleDetail } from "detail-panel.slint";
+import { Summary } from "summary.slint";
 
 // .btn.bulk inside the .btn-group: Fetch all / Pull all with their progress label. 96 px wide
 // (116 while it runs, in the accent colour); compact under a 540 px pane, icon-only under 390.
@@ -191,7 +192,14 @@ export component WorkspaceScreen {
     property <float> xf: 1;
     property <duration> xf-now;
     animate xf { duration: root.xf-now; easing: Ease.out; }
+    // The page that comes in starts at the panel's top (the overview is long: a project picked
+    // from its bottom shouldn't open half-scrolled), while the one fading out stays where it was
+    // (`summary-shift` draws the summary that much lower for the fade; settled when it ends).
+    // Turning back mid-fade leaves both where they are.
+    property <length> summary-shift;
     changed kind => {
+        let back = root.crossing && root.out-kind == root.kind;
+        let s = Px.snap(detail-scroll.scroll-y, 1phx);
         if (root.shown-kind == DetailKind.summary) != (root.kind == DetailKind.summary) && Theme.fade-in > 0 {
             // turning round mid-fade continues from where both pages are
             let from = root.crossing ? 1 - root.xf : 0;
@@ -204,6 +212,15 @@ export component WorkspaceScreen {
             xf-end.stop();
             xf-end.start();
         }
+        if !back {
+            if root.kind == DetailKind.summary && root.crossing {
+                // the outgoing page keeps its offset; the summary comes in at the top of the view
+                root.summary-shift = s;
+            } else {
+                root.summary-shift = root.kind == DetailKind.summary ? 0 : root.summary-shift - s;
+                detail-scroll.jump-to(0);
+            }
+        }
         root.shown-kind = root.kind;
     }
     xf-end := Timer {
@@ -212,10 +229,20 @@ export component WorkspaceScreen {
         triggered => {
             self.stop();
             root.crossing = false;
+            if root.summary-shift != 0 {
+                let y = detail-scroll.scroll-y - root.summary-shift;
+                root.summary-shift = 0;
+                if root.kind == DetailKind.summary {
+                    detail-scroll.jump-to(y);
+                }
+            }
         }
     }
+    // (both follow shown-kind, which the handler above sets together with `crossing`: on
+    // root.kind alone the old page would go for a moment when the kind changes, before the
+    // handler runs, and come back as a new instance, its scroll offset clamped)
     pure function page-alpha(page: DetailKind) -> float {
-        if page == root.kind {
+        if page == root.shown-kind {
             return root.crossing ? root.xf : 1;
         }
         return 1 - root.xf;
@@ -473,7 +500,7 @@ export component WorkspaceScreen {
                 padding-left: root.short ? 14px : 16px;
                 padding-right: 10px;
                 padding-bottom: root.short ? 20px : 28px;
-                if root.kind == DetailKind.project || (root.crossing && root.out-kind == DetailKind.project): DetailPanel {
+                if root.shown-kind == DetailKind.project || (root.crossing && root.out-kind == DetailKind.project): DetailPanel {
                     row: 0;
                     col: 0;
                     opacity: root.page-alpha(DetailKind.project);
@@ -487,7 +514,7 @@ export component WorkspaceScreen {
                         WorkspaceApi.select("");
                     }
                 }
-                if root.kind == DetailKind.sub || (root.crossing && root.out-kind == DetailKind.sub): SubmoduleDetail {
+                if root.shown-kind == DetailKind.sub || (root.crossing && root.out-kind == DetailKind.sub): SubmoduleDetail {
                     row: 0;
                     col: 0;
                     opacity: root.page-alpha(DetailKind.sub);
@@ -501,24 +528,16 @@ export component WorkspaceScreen {
                         WorkspaceApi.select("");
                     }
                 }
-                if root.kind == DetailKind.summary || (root.crossing && root.out-kind == DetailKind.summary): Summary {
+                if root.shown-kind == DetailKind.summary || (root.crossing && root.out-kind == DetailKind.summary): Summary {
                     row: 0;
                     col: 0;
                     opacity: root.page-alpha(DetailKind.summary);
                     // never wider than the panel, whatever a page's content asks for
                     min-width: 0;
+                    shift: root.summary-shift;
                     ws: App.ws;
-                    counts: WorkspaceApi.counts;
                     short-path: WorkspaceApi.ws-short-path;
-                    attention: WorkspaceApi.attention;
-                    loading: WorkspaceApi.attention-loading;
                     compact: root.short;
-                    select(k) => {
-                        WorkspaceApi.select-from-summary(k);
-                    }
-                    copy-path(p) => {
-                        WorkspaceApi.copy-path(p);
-                    }
                 }
             }
         }

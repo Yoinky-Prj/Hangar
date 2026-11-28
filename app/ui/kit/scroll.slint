@@ -58,6 +58,12 @@ export component ScrollArea inherits Rectangle {
         root.target = clamp(y, 0, root.max-scroll);
         root.scroll-y = root.target;
     }
+    // At once, no glide: content that replaced other content starts at its top.
+    public function jump-to(y: length) {
+        root.direct = true;
+        root.target = clamp(y, 0, root.max-scroll);
+        root.scroll-y = root.target;
+    }
     // Keyboard scrolling (PageUp / PageDown / Space, Home / End), gliding like the wheel.
     public function scroll-by(dy: length) {
         root.direct = false;

@@ -13,8 +13,8 @@ use slint::{ComponentHandle, Model, ModelRc};
 use super::{State, Ws};
 use crate::convert;
 use crate::ui::{
-    self, AttentionRow, CatToggle, DetailKind, DetailView, ListRow, RowKind, Section, Sort, StatusState, SubIssues, SubItem, Theme, ViewCounts,
-    ViewKind, ViewRef, WorkspaceApi,
+    self, CatToggle, DetailKind, DetailView, ListRow, RowKind, Section, Sort, StatusState, SubIssues, SubItem, Theme, ViewCounts, ViewKind,
+    ViewRef, WorkspaceApi,
 };
 
 type Project = core::workspace::ProjectEntry;
@@ -223,7 +223,7 @@ pub struct Cache {
     counts_cats: (Vec<i32>, ModelRc<i32>),
     detail_cats: (Vec<CatToggle>, ModelRc<CatToggle>),
     detail_subs: (Vec<SubItem>, ModelRc<SubItem>),
-    attention: Vec<AttentionRow>,
+    pub summary: super::summary::Cache,
 }
 
 impl Cache {
@@ -518,39 +518,8 @@ pub fn refresh(ws: &Ws) {
         api.set_detail(DetailKind::Summary);
     }
 
-    // ---- Summary ----
-    let active: Vec<&Project> = projects.iter().filter(|p| p.section != S::Archive).collect();
-    let loading = active.iter().any(|p| p.is_git && !st.statuses.contains_key(&p.path));
-    let mut attention: Vec<(i64, AttentionRow)> = Vec::new();
-    for p in &active {
-        let s = st.statuses.get(&p.path).and_then(|s| s.core.as_ref());
-        let subs = st.subs.get(&p.path).and_then(|s| s.as_ref()).map(|v| v.iter().map(|s| s.core.clone()).collect::<Vec<_>>());
-        let si = sub_issues(subs.as_ref());
-        let dirty = s.is_some_and(|s| convert::uncommitted(s) > 0 || s.unpushed > 0);
-        if !dirty && !has_sub_issues(&si) {
-            continue;
-        }
-        let n = s.map(convert::uncommitted).unwrap_or(0);
-        let mut parts = Vec::new();
-        if n > 0 {
-            parts.push(format!("{n} changed"));
-        }
-        if let Some(s) = s.filter(|s| s.unpushed > 0) {
-            parts.push(if s.remotes.is_empty() { format!("{} local only", s.unpushed) } else { format!("{} unpushed", s.unpushed) });
-        }
-        if has_sub_issues(&si) {
-            parts.push("submodules".into());
-        }
-        let weight = s.map(|s| (s.unpushed + convert::uncommitted(s)) as i64).unwrap_or(0);
-        attention.push((weight, AttentionRow { key: p.path.clone().into(), title: title(p).into(), meta: parts.join(" · ").into() }));
-    }
-    attention.sort_by_key(|(w, _)| std::cmp::Reverse(*w));
-    let attention: Vec<AttentionRow> = attention.into_iter().map(|(_, a)| a).collect();
-    if st.cache.attention != attention || api.get_attention().row_count() != attention.len() {
-        api.set_attention(convert::model(attention.clone()));
-        st.cache.attention = attention;
-    }
-    api.set_attention_loading(loading);
+    // ---- Summary (summary.rs) ----
+    super::summary::refresh(st, &projects, &api);
     api.set_ws_short_path(convert::short_path(&wsv.root, 36).into());
 }
 

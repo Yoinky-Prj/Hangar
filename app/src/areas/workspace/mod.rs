@@ -12,6 +12,7 @@ mod branches;
 mod bulk;
 mod images;
 mod menu;
+mod summary;
 mod view;
 
 use std::cell::RefCell;
@@ -204,6 +205,12 @@ pub fn load_one(ws: &Rc<Ws>, path: &str, generation: Option<u64>, then: Option<B
     let key = path.to_string();
     ctx.bridge.blocking(
         move |h| {
+            // Debug builds: HANGAR_TEST_STATUS_DELAY=<ms> slows each status read, so the
+            // panels' loading states can be seen and captured.
+            #[cfg(debug_assertions)]
+            if let Some(ms) = std::env::var("HANGAR_TEST_STATUS_DELAY").ok().and_then(|v| v.parse::<u64>().ok()) {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
             let s = h.git_status(&p).ok();
             let subs = match &s {
                 Some(s) if s.submodules > 0 => Some(h.git_submodules(&p).ok()),
@@ -309,6 +316,11 @@ fn set_view(ws: &Ws, v: ViewRef) {
 
 /// replace(oldPath, entry): the moved / adopted / added project, sorted in, selected, reloaded.
 fn replace(ws: &Rc<Ws>, old: &str, entry: core::workspace::ProjectEntry) {
+    replace_entry(ws, old, entry, true);
+}
+
+/// replace() without selecting the entry (`select` false: the view stays as it is).
+fn replace_entry(ws: &Rc<Ws>, old: &str, entry: core::workspace::ProjectEntry, select: bool) {
     let Some(ctx) = ws.ctx() else { return };
     let mut list: Vec<_> = ctx.projects().into_iter().filter(|p| p.path != old).collect();
     list.push(entry.clone());
@@ -325,7 +337,11 @@ fn replace(ws: &Rc<Ws>, old: &str, entry: core::workspace::ProjectEntry) {
         }
     }
     set_projects(ws, list);
-    set_selected(ws, &entry.path);
+    if select {
+        set_selected(ws, &entry.path);
+    } else {
+        ws.refresh_view();
+    }
     if entry.is_git {
         load_one(ws, &entry.path, None, None);
     }
@@ -442,6 +458,19 @@ fn adopt(ws: &Rc<Ws>, path: &str) {
     let (Some(ctx), Some(root)) = (ws.ctx(), ws.root()) else { return };
     match ctx.hangar().adopt_project(&root, path) {
         Ok(e) => replace(ws, path, e),
+        Err(e) => ctx.toast_error(e),
+    }
+}
+
+/// Summary's Adopt: the folder gets its metadata; the overview stays, with a toast.
+fn adopt_in_place(ws: &Rc<Ws>, path: &str) {
+    let (Some(ctx), Some(root)) = (ws.ctx(), ws.root()) else { return };
+    match ctx.hangar().adopt_project(&root, path) {
+        Ok(e) => {
+            let t = view::title(&e);
+            replace_entry(ws, path, e, false);
+            ws.toast(ToastKind::Ok, format!("Adopted {t}."));
+        }
         Err(e) => ctx.toast_error(e),
     }
 }
@@ -753,6 +782,8 @@ pub fn install(ctx: &Rc<Ctx>) {
     api.on_unarchive(move |path| unarchive(&w, &path));
     let w = ws.clone();
     api.on_adopt(move |path| adopt(&w, &path));
+    let w = ws.clone();
+    api.on_adopt_in_place(move |path| adopt_in_place(&w, &path));
     let w = ws.clone();
     api.on_toggle_category(move |path, id| toggle_category(&w, &path, &id));
     let w = ws.clone();
