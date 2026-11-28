@@ -34,7 +34,7 @@ use crate::shell::layers::{self, Exit};
 use crate::shell::{Ctx, ToastKind};
 use crate::ui::{self, AddProjectApi, App};
 
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "drive"))]
 mod fake;
 
 /// The dialog's React state (what isn't a two-way bound text field).
@@ -312,7 +312,7 @@ impl Dialog {
         if api.get_open() {
             return;
         }
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "drive"))]
         fake::sign_in(&ctx);
         let login = Self::account(&ctx).map(|a| a.login);
         let cached = {
@@ -544,7 +544,7 @@ impl Dialog {
             }
             me.push();
         };
-        #[cfg(debug_assertions)]
+        #[cfg(any(debug_assertions, feature = "drive"))]
         if fake::enabled() {
             ctx.bridge.background(fake::list_repos, done);
             return;
@@ -887,11 +887,12 @@ pub fn install(ctx: &Rc<Ctx>) {
     let dd = d.clone();
     app.global::<App>().on_open_add_project(move |tab| dd.open(&tab));
 
-    // Job progress of the running clone / import.
-    let dd = d.clone();
+    // Job progress of the running clone / import. The bridge's listeners are the process's, so
+    // this one holds the dialog weakly: it goes with its window.
+    let dd = Rc::downgrade(&d);
     ctx.bridge.on_event(move |e| {
         let core::Event::JobProgress(p) = e else { return };
-        let d = &dd;
+        let Some(d) = dd.upgrade() else { return };
         if d.st.borrow().job_id.as_deref() != Some(p.job_id.as_str()) {
             return;
         }

@@ -211,9 +211,11 @@ that file. `ProjectEntry` carries `title`, `title-owner`, `title-name` and `subt
 precomputed.
 
 Debug-only switches (release builds ignore them): `HANGAR_DRIVE=<folder>` (src/drive.rs:
-clicks, keys, `snap` / `snapat`, `at MS LINE`, per window; also in a release build made with
-`--features drive`, for measuring without desktop input), `HANGAR_FAKE_GITHUB=1` and `HANGAR_PICK_FOLDER=<path>`
-(add-project), `HANGAR_SETTINGS=<tab>[,state...]` (settings/preview.rs), `HANGAR_TEST_*`
+clicks, keys, `snap` / `snapat`, `at MS LINE`, `heap` (the process heap's allocated / committed
+bytes), per window; also in a release build made with `--features drive`, for measuring without
+desktop input), `HANGAR_FAKE_GITHUB=1` (add-project's signed-in state without GitHub; also in
+`--features drive` builds, with `HANGAR_FAKE_GITHUB_REPOS=<n>` more repos and
+`HANGAR_FAKE_AVATAR=<url>`) and `HANGAR_PICK_FOLDER=<path>` (add-project), `HANGAR_SETTINGS=<tab>[,state...]` (settings/preview.rs), `HANGAR_TEST_*`
 (start/testing.rs), `HANGAR_TEST_STATUS_DELAY=<ms>` (workspace: slows each git status read,
 to see the loading states), `HANGAR_FRAMELOG=<file>` (src/framelog.rs: every pointer move and
 every rendered frame with its render time; also in a release build made with `--features
@@ -311,7 +313,7 @@ does. Surfaces, the legacy aliases, borders, ink, accent, status colours (`-soft
 | `Kbd`, `KbdHint` | `kbd`, `.kbd-hint` | `text` |
 | `EmptyState` | `.empty` + `.empty-icon` | `icon`, `text`, children (actions) |
 | `PanelCard` | `.panel-card` (start screens) | children, `inset`, `spacing` |
-| `ScrollArea` | the 8 px overlay scrollbar | `content-height`, `scroll-y`, `inner-width`, `gutter-both`, `reveal(top, h)`, `scroll-to(y)`, `veil-color` + `fade-in()` |
+| `ScrollArea` | the 8 px overlay scrollbar | `content-height`, `scroll-y`, `drawn-y` (where the content is drawn while it glides), `inner-width`, `gutter-both`, `reveal(top, h)`, `scroll-to(y)`, `veil-color` + `fade-in()` |
 | `Glide`, `Veil` | (none: transitions React didn't have) | a gliding selection indicator, `place(key, x, y, w, h)`, `active`, `duration`; a fade-in cover, `fill`, `cover()` |
 | `Toast`, `ToastStack` | `.toast`, `.toasts` | the window has the stack: call `App.toast(kind, text)` |
 | `Modal`, `ModalTabs`, `ModalBody`, `ModalFooter` | common.tsx `Modal`, `Tabs`, `.modal-*` | inherit `Modal` (`title`, `dialog-width`, `tall`, `locked`, `close`, `closing`, `handover`) and put the parts inside; tabs `tabs: [TabItem]`, `value`, `disabled`, `locked`; body `flush`, `locked`, `spacing` |
@@ -412,6 +414,11 @@ byte-identical).
   ~110 ms (Tauri 430-560), 1 process, ~14.7 MB private (Tauri 7 processes, ~250 MB). Resize
   frame (release): ~8-12 ms at 1320 x 820, 12-22 ms at 3300 x 1380 (machine under load).
   Details in the shared notes (`phase2-integration.md`).
+- Memory while it runs (release, `--features drive`, test identities, `runtime-memory.md` in the
+  shared notes): each window's frame buffer is width x height x 4 (+14 MB maximized at 3440 x
+  1440; a minimized window's client area is 144 x 19, so its buffer shrinks to that). The
+  process uses Windows' segment heap (`assets/hangar.rc`): the default heap kept freed memory
+  committed after bursts. Fetch all / Pull all reload statuses 32 at a time.
 - Smooth scrolling (release, 80 projects, real wheel): a fast 20-notch spin kept the display's
   ~6 ms pace, render median 1.3 ms, worst 2.2 ms.
 - Selection indicators on long jumps (release, `--features framelog,drive`, 6.2 ms frames):
@@ -514,6 +521,11 @@ byte-identical).
   64 GB of RAM. Pass intermediate results through `let`. `ui/build.rs` stops at 40 MB of
   generated code (it is named after the root file: `main.rs` in release builds,
   `with-gallery.rs` in debug ones); the UI is ~26 MB today, ~31 MB with the gallery.
+- **A `for` builds every row**, on screen or not: a project-list row is ~60 KB, an Add project
+  repo row ~80 KB (600 repos were +50 MB). A list that can run to hundreds builds only the rows
+  near the view: Add project's `RepoList` gives every repo a slot as tall as its item and puts the
+  item in it only within a box's height of `ScrollArea.drawn-y` (the slots keep the list's
+  layout and accessibility).
 - rustc overflows its stack on the generated code without `RUST_MIN_STACK`
   (`.cargo/config.toml` sets it).
 - Reserved property names on components: `padding*`, `row`, `focus()` and `clear-focus()`

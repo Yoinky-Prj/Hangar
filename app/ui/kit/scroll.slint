@@ -38,6 +38,9 @@ export component ScrollArea inherits Rectangle {
     // compares pixel-snapped heights, so it shows no scrollbar for it either.
     out property <length> max-scroll: root.content-height - root.height > 1px ? root.content-height - root.height : 0px;
     out property <bool> scrollable: root.max-scroll > 0;
+    // Where the content is drawn (it glides to scroll-y): what's on screen is
+    // [drawn-y, drawn-y + height). Long lists build only the rows near it.
+    out property <length> drawn-y: -root.shown-y;
     // Gallery only: show the thumb hovered / dragged.
     in property <bool> preview-hover;
     in property <bool> preview-active;

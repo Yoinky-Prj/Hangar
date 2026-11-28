@@ -22,7 +22,10 @@ struct Target {
 struct Run {
     kind: &'static str,
     queue: VecDeque<Target>,
-    owners: Vec<String>,
+    /// The repos whose statuses reload at the end (a parent for its submodules), in order.
+    owners: VecDeque<String>,
+    /// Reloads not finished yet.
+    reloading: usize,
     active: usize,
     skipped: usize,
     ok: usize,
@@ -92,11 +95,11 @@ pub fn run_all(ws: &Rc<Ws>, kind: &'static str) {
     }
     ws.refresh_view();
     let job = ctx.jobs.start(if kind == "fetch" { "Fetching all repos" } else { "Pulling all repos" }, None);
-    let mut owners = Vec::new();
+    let mut owners = VecDeque::new();
     let mut seen = HashSet::new();
     for t in &targets {
         if seen.insert(t.owner.clone()) {
-            owners.push(t.owner.clone());
+            owners.push_back(t.owner.clone());
         }
     }
     let run = Rc::new(RefCell::new(Run { kind, queue: targets.into(), owners, skipped, job: Some(job), ..Default::default() }));
@@ -186,29 +189,49 @@ fn next(ws: &Rc<Ws>, run: &Rc<RefCell<Run>>) {
     );
 }
 
-/// All targets done: end the job, reload the owners' statuses, then the summary toast.
+/// How many statuses reload at once after a bulk run. Started all at once, each took a thread of
+/// the blocking pool: 220 repos ran 233 threads and peaked at 128 MB, and the heap kept 30 MB of
+/// it. The reads after a pull are I/O-bound (the files it checked out are hashed again), so few
+/// workers are slow (4: Pull all's toast after 30 s, not 9); 32 kept the old speed.
+const RELOAD_WORKERS: usize = 32;
+
+/// All targets done: end the job, reload the owners' statuses (RELOAD_WORKERS at a time), then
+/// the summary toast.
 fn finish(ws: &Rc<Ws>, run: &Rc<RefCell<Run>>) {
-    run.borrow_mut().job.take();
+    {
+        let mut r = run.borrow_mut();
+        r.job.take();
+        r.reloading = r.owners.len();
+    }
     ws.st.borrow_mut().bulk = None;
     ws.refresh_view();
-    let owners = run.borrow().owners.clone();
-    let pending = Rc::new(RefCell::new(owners.len()));
-    for o in owners {
-        let w = ws.clone();
-        let r = run.clone();
-        let pending = pending.clone();
-        load_one(
-            ws,
-            &o,
-            None,
-            Some(Box::new(move || {
-                *pending.borrow_mut() -= 1;
-                if *pending.borrow() == 0 {
-                    toast(&w, &r.borrow());
-                }
-            })),
-        );
+    for _ in 0..RELOAD_WORKERS {
+        reload(ws, run);
     }
+}
+
+/// A reload worker: the next owner's status; the summary toast after the last one.
+fn reload(ws: &Rc<Ws>, run: &Rc<RefCell<Run>>) {
+    let Some(owner) = run.borrow_mut().owners.pop_front() else { return };
+    let w = ws.clone();
+    let r = run.clone();
+    load_one(
+        ws,
+        &owner,
+        None,
+        Some(Box::new(move || {
+            let last = {
+                let mut run = r.borrow_mut();
+                run.reloading -= 1;
+                run.reloading == 0
+            };
+            if last {
+                toast(&w, &r.borrow());
+            } else {
+                reload(&w, &r);
+            }
+        })),
+    );
 }
 
 fn list(xs: &[String]) -> String {

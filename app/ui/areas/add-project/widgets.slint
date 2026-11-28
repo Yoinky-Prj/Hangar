@@ -399,8 +399,24 @@ export component OwnerChip {
     }
 }
 
+// A RepoItem's size, from its content alone (RepoList's slots use it too).
+global RepoItemSize {
+    // .top is as tall as its tallest item: a pill (21 px) or the 13px name's line box.
+    public pure function top(item: RepoRow) -> length {
+        return item.repo.archived || item.in-ws ? 21px : 13px * 1.45;
+    }
+    // Fixed from the content (not from the layout, whose text could depend on the width the
+    // list gives it, which depends on whether it scrolls): padding 7 + border 1 each side,
+    // .top, and .desc (margin-top 2, 12px at line-height 1.45).
+    public pure function height(item: RepoRow) -> length {
+        let top = RepoItemSize.top(item);
+        return 16px + top + (item.repo.description != "" ? 2px + 12px * 1.45 : 0px);
+    }
+}
+
 // .repo-item: one repo (name, lock / fork, archived / in-workspace pills, language, stars,
-// last push, description). Disabled when it's already in the workspace.
+// last push, description). Disabled when it's already in the workspace. (Its accessibility is
+// on its slot in RepoList, which is there even while the item isn't built.)
 export component RepoItem {
     in property <RepoRow> item;
     // A job runs: clicks do nothing (the body is inert anyway).
@@ -409,19 +425,12 @@ export component RepoItem {
     property <bool> disabled: root.item.in-ws;
     property <bool> hovered: ta.has-hover && !root.disabled;
     property <color> name-ink: root.disabled ? Theme.text-muted : Theme.text;
-    // .top is as tall as its tallest item: a pill (21 px) or the 13px name's line box.
-    property <length> top-h: root.item.repo.archived || root.item.in-ws ? 21px : 13px * 1.45;
-    // Fixed from the content (not from the layout, whose text could depend on the width the
-    // list gives it, which depends on whether it scrolls): padding 7 + border 1 each side,
-    // .top, and .desc (margin-top 2, 12px at line-height 1.45).
-    property <length> h: 16px + root.top-h + (root.item.repo.description != "" ? 2px + 12px * 1.45 : 0px);
+    property <length> top-h: RepoItemSize.top(root.item);
+    property <length> h: RepoItemSize.height(root.item);
     vertical-stretch: 0;
     min-height: root.h;
     preferred-height: root.h;
     max-height: root.h;
-    accessible-role: AccessibleRole.list-item;
-    accessible-label: root.item.repo.full-name;
-    accessible-enabled: !root.disabled;
     Rectangle {
         border-radius: Theme.r-md;
         border-width: 1px;
@@ -567,6 +576,12 @@ export component ListEmpty {
 // .repo-list: a sunken box of repo items, 204 px at most, scrolling (the scrollbar takes
 // 8 px only while it scrolls: no stable gutter here). Shows `empty` (with a spinner when
 // `loading`) instead of items when it's set.
+//
+// Every repo has a slot as tall as its item, but only the slots within a box's height of what
+// is drawn hold their RepoItem: the list can have hundreds of repos (a RepoItem costs ~80 KB;
+// 600 of them were +50 MB while the dialog was open, and the heap kept most of it after).
+// Rows come and go off screen; what's drawn is the same. The slots carry the items'
+// accessibility, so the list reads the same.
 export component RepoList {
     in property <[RepoRow]> rows;
     in property <string> empty;
@@ -603,11 +618,23 @@ export component RepoList {
             width: (scroll.scrollable ? scroll.inner-width : scroll.width) - 8px;
             spacing: 3px;
             visible: root.empty == "";
-            for r in root.rows: RepoItem {
-                item: r;
-                busy: root.busy;
-                picked => {
-                    root.picked(r.repo.full-name);
+            for r in root.rows: slot := Rectangle {
+                property <length> h: RepoItemSize.height(r);
+                vertical-stretch: 0;
+                min-height: self.h;
+                preferred-height: self.h;
+                max-height: self.h;
+                accessible-role: AccessibleRole.list-item;
+                accessible-label: r.repo.full-name;
+                accessible-enabled: !r.in-ws;
+                if slot.y + slot.h > scroll.drawn-y - scroll.height && slot.y < scroll.drawn-y + 2 * scroll.height: RepoItem {
+                    width: slot.width;
+                    height: slot.height;
+                    item: r;
+                    busy: root.busy;
+                    picked => {
+                        root.picked(r.repo.full-name);
+                    }
                 }
             }
         }

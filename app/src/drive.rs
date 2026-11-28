@@ -12,6 +12,8 @@
 //!     PATH.ms gets the milliseconds that really passed)
 //!   at MS LINE (LINE runs MS milliseconds later, while the event loop runs: a key repeat)
 //!   dump (state, reported in done.txt) | layers (the layers' instances, likewise)
+//!   heap [trim] (the process heaps' allocated / committed bytes, likewise; `trim` first asks
+//!     Windows to decommit their free memory: HeapOptimizeResources)
 //! Presses, keys and wheel first go through what src/shell/overlay.rs does before Slint sees
 //! real input (closing layers go, tooltips hide, outside presses close menus and popovers).
 //! Started by src/windows.rs for every window. Nothing here is in release builds, unless built
@@ -80,6 +82,44 @@ fn snap(app: &ui::AppWindow, path: &str) -> Result<(), String> {
         out.extend_from_slice(&[px.b, px.g, px.r, 255]);
     }
     std::fs::write(path, out).map_err(|e| e.to_string())
+}
+
+/// The process heaps (Rust's allocations and libgit2's malloc both land in the process heap):
+/// allocated / committed MiB from HeapSummary. With `trim`, HeapOptimizeResources first
+/// decommits their free memory (measuring what is free but still committed).
+#[cfg(windows)]
+fn heaps(trim: bool) -> String {
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::Memory::{GetProcessHeaps, HEAP_SUMMARY, HeapOptimizeResources, HeapSetInformation, HeapSummary};
+    /// HEAP_OPTIMIZE_RESOURCES_INFORMATION
+    #[repr(C)]
+    struct Optimize {
+        version: u32,
+        flags: u32,
+    }
+    let mib = |b: usize| b as f64 / 1048576.0;
+    let mut out = String::new();
+    // SAFETY: plain Win32 calls with buffers that outlive them.
+    unsafe {
+        if trim {
+            let o = Optimize { version: 1, flags: 0 };
+            let ok = HeapSetInformation(std::ptr::null_mut(), HeapOptimizeResources, (&o as *const Optimize).cast(), size_of::<Optimize>());
+            out.push_str(if ok != 0 { "trimmed; " } else { "trim failed; " });
+        }
+        let mut hs: [HANDLE; 64] = [std::ptr::null_mut(); 64];
+        let n = (GetProcessHeaps(64, hs.as_mut_ptr()) as usize).min(64);
+        let (mut alloc, mut commit, mut each) = (0, 0, Vec::new());
+        for &h in &hs[..n] {
+            let mut s = HEAP_SUMMARY { cb: size_of::<HEAP_SUMMARY>() as u32, cbAllocated: 0, cbCommitted: 0, cbReserved: 0, cbMaxReserve: 0 };
+            if HeapSummary(h, 0, &mut s) != 0 {
+                alloc += s.cbAllocated;
+                commit += s.cbCommitted;
+                each.push(format!("{:.1}/{:.1}", mib(s.cbAllocated), mib(s.cbCommitted)));
+            }
+        }
+        out.push_str(&format!("heaps={n} allocated={:.1} committed={:.1} MiB [{}]", mib(alloc), mib(commit), each.join(" ")));
+    }
+    out
 }
 
 fn pos(args: &[&str]) -> Result<LogicalPosition, String> {
@@ -202,6 +242,8 @@ fn run(app: &ui::AppWindow, line: &str) -> Result<(), String> {
                 app.global::<ui::CloseGuardApi>().get_asking()
             ));
         }
+        #[cfg(windows)]
+        "heap" => return Err(heaps(rest == "trim")),
         "theme" => app.global::<ui::Theme>().set_dark(rest == "dark"),
         "motion" => app.global::<ui::Theme>().set_reduce_motion(rest == "off"),
         "add" => app.global::<ui::App>().invoke_open_add_project(rest.into()),

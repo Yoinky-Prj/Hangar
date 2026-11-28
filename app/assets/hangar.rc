@@ -31,3 +31,22 @@ BEGIN
         VALUE "Translation", 0x0, 1200
     END
 END
+
+// The application manifest (RT_MANIFEST, inline: build.rs compiles a copy elsewhere, so a file
+// next to this one wouldn't be found). It only asks for Windows' segment heap (Windows 10 2004
+// and later; older ones ignore it), which Rust's allocations and libgit2's malloc both use. The
+// default heap kept freed memory committed after bursts: Add project's 600-repo list closed,
+// 69 MB private with 12 MB in use; a Fetch all + Pull all of 220 repos, 61 MB (35 MB with this).
+// Frame and resize times measured the same. Nothing else: the exe had no manifest before, and
+// DPI awareness is set at run time (winit).
+1 24
+BEGIN
+    "<?xml version='1.0' encoding='UTF-8' standalone='yes'?>\r\n"
+    "<assembly xmlns='urn:schemas-microsoft-com:asm.v1' manifestVersion='1.0'>\r\n"
+    "  <application xmlns='urn:schemas-microsoft-com:asm.v3'>\r\n"
+    "    <windowsSettings>\r\n"
+    "      <heapType xmlns='http://schemas.microsoft.com/SMI/2020/WindowsSettings'>SegmentHeap</heapType>\r\n"
+    "    </windowsSettings>\r\n"
+    "  </application>\r\n"
+    "</assembly>\r\n"
+END
