@@ -1,0 +1,24 @@
+[package]
+name = "hangar-ui"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Hangar's UI: the .slint files in this folder, compiled to Rust by build.rs"
+authors = ["Yoinky3000"]
+# No native library: `links` only passes build.rs's choice of root file (with or without the
+# gallery) to the app's build.rs, as DEP_HANGAR_UI_GALLERY.
+links = "hangar_ui"
+
+[lib]
+path = "lib.rs"
+
+[features]
+# The app's `live-preview` feature: build.rs generates a small wrapper that loads the .slint
+# files at run time and reloads them when they change, instead of compiling them to Rust.
+live-preview = ["slint/live-preview"]
+
+[dependencies]
+slint = { workspace = true }
+
+[build-dependencies]
+slint-build = "1.19.1"

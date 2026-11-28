@@ -52,7 +52,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          # app/ builds crates/hangar-core as a path dependency into app/target.
+          # app/ is a Cargo workspace (the app and its generated UI, app/ui); it builds
+          # crates/hangar-core as a path dependency into the same app/target.
           workspaces: app -> target
           # Only main's cache can be restored by later runs; a tag's can't.
           save-if: ${{ github.event_name == 'push' }}

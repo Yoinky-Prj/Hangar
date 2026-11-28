@@ -37,12 +37,13 @@ mod legacy;
 mod platform;
 mod shell;
 mod theme;
-mod ui;
 mod windows;
 
 use std::sync::Arc;
 
 use hangar_core::{Hangar, Paths, jumplist, launch, updates};
+// The generated UI (the hangar-ui crate in ui/): `ui::AppWindow`, `ui::ProjectEntry`...
+use hangar_ui as ui;
 
 /// Hangar's identifier: where settings and the GitHub sign-in live, and the single-instance
 /// lock's name. Release builds use the real one (the Tauri app's), debug builds their own,

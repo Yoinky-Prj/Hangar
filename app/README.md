@@ -18,8 +18,12 @@ shows one (components are in `src/components/`, styles in `src/styles/`).
 cd app
 cargo run                                # debug build: its own settings (io.hangar.desktop.slint-dev)
 cargo run -- --gallery                   # every widget in every state, light and dark (debug builds)
+cargo run --features live-preview        # UI work: .slint edits reload in the running window
+cargo run --profile fast-release         # optimized, without LTO: quick to rebuild, not for measuring
 $env:HANGAR_IDENTIFIER = "io.hangar.desktop.test"; cargo run --release   # release, test identity
 ```
+
+How long each kind of edit takes to rebuild, and the other build switches: "Building" below.
 
 - **Release builds use the real identity** (`io.hangar.desktop`: the installed Hangar's
   settings, GitHub sign-in, single-instance lock, taskbar ID and jump list) unless
@@ -40,23 +44,72 @@ $env:HANGAR_IDENTIFIER = "io.hangar.desktop.test"; cargo run --release   # relea
 - Commands run from Claude's bash tool run inside the Claude app's MSIX container: their
   writes to HKCU and AppData go to a private copy. Run the app from pwsh to see real effects.
 
-The first build takes a few minutes (libgit2, reqwest; debug builds optimize their
-dependencies too, so a debug window renders at near release speed). `cargo check -j 2` is the
-cheap way to see compile errors.
+## Building
+
+The first build takes 2-3 minutes (libgit2, reqwest, Slint; debug builds optimize their
+dependencies too, so a debug window renders at near release speed). After that, what an edit
+costs (Ryzen 7 9800X3D, 16 threads; `measure/build-speed.ps1` measures it, `build-speed.md` in
+the shared notes has every number):
+
+| Edit | Build | Rebuild | Peak memory |
+| --- | --- | --- | --- |
+| Rust (`src/`, hangar-core) | `cargo run` | ~2.5 s | 1.5 GB |
+| Rust, errors only | `cargo check` | ~1 s | 0.7 GB |
+| .slint | `cargo run --features live-preview` | none: the window reloads | |
+| .slint | `cargo run` | ~17 s (~13 s with `HANGAR_GALLERY=0`) | 3.8 GB |
+| Rust, optimized | `cargo run --profile fast-release` | ~6 s | 1.2 GB |
+| Rust, what ships | `cargo build --release` | ~3 min (fat LTO, one thread) | 2 GB |
+
+- **The UI is its own crate** (`ui/`, hangar-ui): Slint turns the .slint files into ~26 MB of
+  Rust (31 MB with the gallery), which only a .slint edit recompiles. Converting between
+  hangar-core's types and the UI's stays in the app (`src/convert.rs`, plain functions).
+- **Live preview** (`--features live-preview`, debug builds): the UI crate is a small wrapper
+  that compiles the .slint files when the app starts and again whenever one is saved, and the
+  window swaps in the new UI; the app's Rust keeps working (callbacks, properties, the
+  driver). For laying out and styling, never for measuring: the window opens ~0.5 s later,
+  draws ~1.7x slower than a debug build (a resize frame 9.6 ms against 5.7) and takes ~140 MB
+  (the Slint compiler and interpreter run inside it). After a reload the window can come back
+  a little smaller.
+- **`fast-release`**: release without LTO, 16 codegen units. A resize frame is ~5-25 % slower
+  than `--release` and the exe 0.9 MB bigger; measure frame times with `--release`.
+- **Debug info**: dev builds have line tables only (panics and backtraces keep file:line) and
+  none for the generated UI; for a debugger that shows variables, build with
+  `$env:CARGO_PROFILE_DEV_DEBUG = "true"`.
+- **The gallery** is in every debug build; `$env:HANGAR_GALLERY = "0"` leaves it out
+  (16 % less generated code). Cargo rebuilds the UI crate whenever `HANGAR_GALLERY` changes.
+- **Memory**: a clean build peaks at ~6-7 GB over all its parallel jobs, ~4 GB of it in the
+  rustc that compiles the generated UI. `pwsh tools/capped.ps1 cargo build --release` runs a
+  build in a job object capped at 24 GB (`-LimitGB`): a runaway rustc (see Gotchas, nested
+  function calls) fails at the cap instead of taking the machine. It also prints the build's
+  time and peak.
+- **sccache** (optional, not set up by the repo): it caches compiled dependencies across
+  worktrees. With a warm cache a clean debug build took 124 s in another folder and 82 s in
+  the same one, against 157 s without; one with an empty cache ~10-20 s longer. Install it
+  (`cargo install sccache --locked --no-default-features`: the local disk cache only, ~1.5
+  min), then `$env:RUSTC_WRAPPER = "sccache"` for a session, or set it as a user environment
+  variable for every build. Changing `RUSTC_WRAPPER` rebuilds everything once. The
+  workspace's own crates are incremental, which sccache doesn't cache.
+- **Windows Defender** scans every file a build writes; an exclusion for the repository,
+  `%USERPROFILE%\.cargo` and `%USERPROFILE%\.rustup`, or a Dev Drive for the repository,
+  speeds builds up at the cost of not scanning those files (admin; not measured here, see
+  `build-speed.md`).
 
 ## Crate layout
 
 ```
 app/
-  Cargo.toml, build.rs      slint-build of ui/main.slint (+ a size guard), the exe icon
+  Cargo.toml, build.rs      the app (package hangar; the workspace root), the exe icon
   vendor/                   Slint's software renderer with Chrome's text gamma (HANGAR-PATCH.md)
   .cargo/config.toml        RUST_MIN_STACK for rustc (Slint's generated code is deep)
   assets/                   app icons (app-icon.svg is the source), hangar.rc
   tools/gen-icons.tsx       generates ui/icons/** and ui/kit/icons.slint from lucide-react
                             (tools/ is its own small bun package: package.json, bun.lock)
   tools/brand-icons.ps1     renders ui/shell/brand/ (the chrome's app icon, one bitmap per scale)
-  measure/                  resize / memory measuring scripts, shot.ps1
-  ui/
+  tools/capped.ps1          runs a build with a memory cap (a job object) and reports its peak
+  measure/                  resize / memory / build-speed measuring scripts, shot.ps1
+  ui/                       the hangar-ui crate: the .slint files and the Rust generated from them
+    Cargo.toml, build.rs    slint-build of main.slint (+ a size guard); lib.rs includes the result,
+                            which the app imports as `ui` (`ui::AppWindow`, `ui::ProjectEntry`...)
     main.slint              AppWindow: routes, floating layers, shortcuts, exports for Rust
     with-gallery.slint      debug builds' root: main.slint plus the gallery
     theme.slint             Theme (every token of tokens.css), Ease, Mix, Tone
@@ -72,7 +125,6 @@ app/
     windows.rs              the process's windows ("main", "w1"...), what a second launch opens
     legacy.rs               cleans up after the Tauri version (its WebView2 profile)
     drive.rs                debug builds (or --features drive): HANGAR_DRIVE, scripted input, snapshots
-    ui.rs                   the generated Slint code (`ui::AppWindow`, `ui::ProjectEntry`...)
     convert.rs              hangar-core structs -> Slint structs; util.ts helpers
     bridge.rs               worker threads / tokio -> results on the UI thread; events
     jobs.rs                 jobs.ts: running jobs for the close guard
@@ -97,7 +149,7 @@ area code in the area folders, cross-area calls through `App` / `Ctx`.
 | **add-project** | `ui/areas/add-project/**` | `src/areas/add_project/**` | AddProjectDialog |
 | **settings** | `ui/areas/settings/**` | `src/areas/settings/**` | SettingsDialog (its About tab is the start area's `AboutTab`) |
 | **start** | `ui/areas/start/**` | `src/areas/start/**` | StartScreens, WorkspaceSwitcher, WorkspaceSetup, Update.tsx (button, dialog, AboutTab, notes), CloseGuard |
-| foundation | `ui/main.slint`, `theme.slint`, `kit/**`, `icons/**`, `api/**`, `shell/**`, `gallery/**` | `main.rs`, `instance.rs`, `windows.rs`, `ui.rs`, `convert.rs`, `bridge.rs`, `jobs.rs`, `theme.rs`, `platform.rs`, `frame.rs`, `legacy.rs`, `drive.rs`, `shell/**`, `gallery.rs`, `build.rs` | App.tsx, common.tsx, Tooltips.tsx, TitleBar.tsx, Brand.tsx, the styles, src-tauri's shell |
+| foundation | `ui/main.slint`, `theme.slint`, `kit/**`, `icons/**`, `api/**`, `shell/**`, `gallery/**` | `main.rs`, `instance.rs`, `windows.rs`, `ui/lib.rs`, `ui/build.rs`, `convert.rs`, `bridge.rs`, `jobs.rs`, `theme.rs`, `platform.rs`, `frame.rs`, `legacy.rs`, `drive.rs`, `shell/**`, `gallery.rs`, `build.rs` | App.tsx, common.tsx, Tooltips.tsx, TitleBar.tsx, Brand.tsx, the styles, src-tauri's shell |
 
 - A new global: declare it in the area's `api.slint` and add it to that area's export line in
   `ui/main.slint`. Structs and enums need no export.
@@ -106,9 +158,8 @@ area code in the area folders, cross-area calls through `App` / `Ctx`.
   (Settings).
 - `Cargo.lock` was seeded from `crates/hangar-core/Cargo.lock`; keep hangar-core's packages at
   those versions.
-- Build with `cargo check -j 2` while iterating; a release build peaks at about 2.5 GB of RAM
-  for the hangar crate (fat LTO a little more). `build.rs` refuses to go on if the generated
-  Rust passes 40 MB (see Gotchas).
+- Build times and memory are in "Building" above. `ui/build.rs` refuses to go on if the
+  generated Rust passes 40 MB (see Gotchas).
 
 ## Shared state and cross-area calls: the `App` global (`ui/shell/app.slint`)
 
@@ -428,11 +479,15 @@ byte-identical).
   watch, then the first window.
 - `assets/hangar.rc` is a template: build.rs fills in the icon path and the Cargo version
   (VERSIONINFO with the Tauri exe's fields), so `packaging/build-release.ps1` can check it.
-- Release profile: fat LTO, codegen-units 1, strip, panic abort, software renderer only:
+- Release profile: fat LTO, codegen-units 1 (16 for the UI crate), strip, panic abort,
+  software renderer only:
   24.0 MB (23.5 before the workspace overview and the brand bitmaps, 23.2 before the transitions). Thin LTO was 1.1 MB bigger, the OpenGL renderer 0.8 MB, the gallery 1.8 MB;
   opt-level "s" for the generated UI code would save ~4 MB more but makes a resize frame
   20-40 % slower, so it isn't used. Tauri's exe is 8.2 MB (the UI is a 375 KB JS bundle run
-  by the separately installed WebView2).
+  by the separately installed WebView2). With the UI in its own crate the exe is 22 KB bigger
+  (24.01 MB), frame times unchanged. 16 codegen units for the UI crate alone (fat LTO kept)
+  cut a clean release build from ~5.5 to ~4.5 min with the same frame times; the exe grows
+  0.2 MB, a cost taken for the quicker builds.
 
 ## Gotchas
 
@@ -456,7 +511,7 @@ byte-identical).
 - **Nested function calls in .slint can explode.** The compiler inlines calls by
   substituting arguments, so `f(g(h(x)))` with `x` used several times inside grows the
   generated Rust exponentially: one easing helper produced 104 MB of Rust and rustc took all
-  64 GB of RAM. Pass intermediate results through `let`. `build.rs` stops at 40 MB of
+  64 GB of RAM. Pass intermediate results through `let`. `ui/build.rs` stops at 40 MB of
   generated code (it is named after the root file: `main.rs` in release builds,
   `with-gallery.rs` in debug ones); the UI is ~26 MB today, ~31 MB with the gallery.
 - rustc overflows its stack on the generated code without `RUST_MIN_STACK`

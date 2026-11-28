@@ -10,6 +10,23 @@ authors = ["Yoinky3000"]
 name = "hangar"
 path = "src/main.rs"
 
+# ui/ is the hangar-ui crate: the .slint files compiled to Rust, in a crate of their own so an
+# edit to the app's Rust doesn't recompile the generated code. A workspace member, so it builds
+# like the app's own code (unoptimized and incremental in dev) into this target/ with this
+# Cargo.lock; hangar-core (../crates) stays a path dependency outside the workspace.
+[workspace]
+members = ["ui"]
+
+[workspace.dependencies]
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-software",
+    "accessibility",
+    "unstable-winit-030",
+] }
+
 [features]
 default = []
 # FemtoVG on OpenGL, selectable with HANGAR_RENDERER=femtovg (`cargo build --features opengl`).
@@ -20,17 +37,16 @@ framelog = []
 # HANGAR_DRIVE=<folder> in a release build (src/drive.rs; debug builds always have it): measuring
 # a release build without desktop input.
 drive = []
+# Dev builds: the UI is loaded from the .slint files at run time and reloads when one is saved,
+# so a .slint edit needs no rebuild (README.md, "Building"). Slower to start and draw; not for
+# measuring.
+live-preview = ["hangar-ui/live-preview"]
 
 [dependencies]
-slint = { version = "1.19.1", default-features = false, features = [
-    "std",
-    "compat-1-2",
-    "backend-winit",
-    "renderer-software",
-    "accessibility",
-    "unstable-winit-030",
-] }
-# Hangar's backend (no Cargo workspace during the migration: built into this target/).
+slint = { workspace = true }
+# The generated UI (ui/), imported as `ui` (src/main.rs).
+hangar-ui = { path = "ui" }
+# Hangar's backend (outside the workspace, but built into this target/).
 hangar-core = { path = "../crates/hangar-core" }
 # Runs hangar-core's async (network) calls and its blocking pool; see src/bridge.rs.
 tokio = { version = "1", features = ["rt-multi-thread"] }
@@ -40,7 +56,6 @@ chrono = { version = "0.4.45", default-features = false, features = ["clock", "s
 rfd = "0.17"
 
 [build-dependencies]
-slint-build = "1.19.1"
 embed-resource = "3"
 
 [target.'cfg(windows)'.dependencies]
@@ -70,6 +85,33 @@ lto = true
 codegen-units = 1
 strip = true
 panic = "abort"
+
+# The generated UI's crate is compiled in 16 pieces (fat LTO still joins everything at the end):
+# a clean release build takes ~4.5 min instead of ~5.5, frame times are the same, the exe is
+# 0.2 MB bigger.
+[profile.release.package.hangar-ui]
+codegen-units = 16
+
+# Local trial builds of optimized code (`cargo build --profile fast-release`, into
+# target/fast-release): release without LTO, its work spread over 16 codegen units per crate.
+# After a Rust edit it rebuilds in ~6 s (--release: ~3 min); the exe is 0.9 MB bigger and a
+# resize frame ~5-25 % slower, so measure with --release. (Thin LTO: frames as --release, but
+# ~30 s rebuilds and 2.8 MB bigger.) Not what ships: CI builds --release.
+[profile.fast-release]
+inherits = "release"
+lto = false
+codegen-units = 16
+
+# Debug builds: line tables only (panics and backtraces keep file:line; a debugger shows no
+# variables: set `debug = true` locally for that). Full debuginfo made a Rust edit take 5 s
+# and 3.1 GB, mostly linking the generated UI's debuginfo; now 2.5 s and 1.5 GB.
+[profile.dev]
+debug = "line-tables-only"
+
+# The generated UI: no debuginfo at all (its code isn't stepped through). Stays incremental:
+# without it a .slint edit takes 39 s instead of 17 s.
+[profile.dev.package.hangar-ui]
+debug = false
 
 # Debug builds: the dependencies (Slint's software renderer above all) are optimized, so a
 # debug build draws and resizes at close to release speed (unoptimized, a 1320 x 820 frame

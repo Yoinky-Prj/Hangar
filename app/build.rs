@@ -1,34 +1,13 @@
 fn main() {
-    // One compilation unit for the whole UI: ui/main.slint imports every area. Debug builds
-    // (or HANGAR_GALLERY=1) compile ui/with-gallery.slint, which adds the widget gallery
-    // (`--gallery`, cfg `hangar_gallery`); release builds leave it out of the exe.
+    // The UI is compiled by the hangar-ui crate (ui/build.rs, which also has the generated-code
+    // size guard). It compiles ui/with-gallery.slint, the UI plus the widget gallery
+    // (`--gallery`), in debug builds or with HANGAR_GALLERY=1, and says so through `links`
+    // metadata; cfg `hangar_gallery` follows it, so the app's gallery code is there exactly when
+    // the UI has the GalleryWindow.
     println!("cargo::rustc-check-cfg=cfg(hangar_gallery)");
-    println!("cargo:rerun-if-env-changed=HANGAR_GALLERY");
-    let gallery = std::env::var("PROFILE").as_deref() == Ok("debug") || std::env::var("HANGAR_GALLERY").is_ok_and(|v| v == "1");
-    if gallery {
-        println!("cargo:rustc-cfg=hangar_gallery");
-    }
-    let root = if gallery { "with-gallery" } else { "main" };
-    slint_build::compile(format!("ui/{root}.slint")).expect("Slint build failed");
-
-    // Guard: Slint inlines function calls by substituting their arguments, so nested calls in
-    // .slint code can blow the generated Rust up exponentially, and rustc then takes all the
-    // machine's RAM (it happened: 104 MB of Rust, 60 GB of RAM). Stop here instead.
-    // slint-build names the generated file after the root .slint file.
-    let out = std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join(format!("{root}.rs"));
-    // A missing file fails the build: the guard must never pass by checking nothing.
-    {
-        let meta = std::fs::metadata(&out).unwrap_or_else(|e| panic!("size guard: {} not found ({e})", out.display()));
-        const LIMIT_MB: u64 = 40;
-        let mb = meta.len() / 1_000_000;
-        if mb > LIMIT_MB {
-            panic!(
-                "Slint generated {mb} MB of Rust ({}), over the {LIMIT_MB} MB guard. Look for nested \
-                 function calls in .slint code (f(g(x)) with x used several times inside) and \
-                 pass intermediate results through `let` instead.",
-                out.display()
-            );
-        }
+    println!("cargo::rerun-if-env-changed=HANGAR_GALLERY");
+    if std::env::var("DEP_HANGAR_UI_GALLERY").as_deref() == Ok("1") {
+        println!("cargo::rustc-cfg=hangar_gallery");
     }
 
     // hangar.exe's icon (the same icon.ico the Tauri build embeds, first icon resource) and its
