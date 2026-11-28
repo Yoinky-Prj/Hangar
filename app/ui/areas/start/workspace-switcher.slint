@@ -36,7 +36,7 @@ export component WorkspaceSwitcherButton {
         border-width: 1px;
         border-color: root.hovered || root.on ? Theme.border : transparent;
         background: root.hovered || root.on ? Theme.bg-hover : transparent;
-        animate background, border-color { duration: Theme.dur-fast; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     row := HorizontalLayout {
         padding-left: 10px; // 9 px + the 1 px border
@@ -123,7 +123,7 @@ component WsItem {
     Rectangle {
         border-radius: Theme.r-md;
         background: root.current ? Theme.bg-selected : root.cursor ? Theme.bg-hover : transparent;
-        animate background { duration: Theme.dur-fast; }
+        animate background { duration: root.cursor ? 0ms : Theme.dur-fast; }
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -256,7 +256,7 @@ component AddButton {
     Rectangle {
         border-radius: Theme.r-md;
         background: ta.has-hover ? Theme.bg-hover : transparent;
-        animate background { duration: Theme.dur-fast; }
+        animate background { duration: ta.has-hover ? 0ms : Theme.dur-fast; }
     }
     HorizontalLayout {
         padding-left: 11px;

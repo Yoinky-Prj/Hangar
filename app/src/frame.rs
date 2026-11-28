@@ -142,6 +142,21 @@ fn with_ui<T>(hwnd: HWND, f: impl FnOnce(&AppWindow) -> T) -> Option<T> {
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        // HANGAR_FRAMELOG (src/framelog.rs): pointer moves and the frames winit renders on WM_PAINT
+        #[cfg(any(debug_assertions, feature = "framelog"))]
+        if crate::framelog::on() {
+            match msg {
+                WM_MOUSEMOVE => crate::framelog::mouse_move(),
+                WM_PAINT => {
+                    let started = crate::framelog::now();
+                    let res = CallWindowProcW(prev(hwnd), hwnd, msg, wp, lp);
+                    crate::framelog::painted(started);
+                    return res;
+                }
+                WM_CLOSE | WM_NCDESTROY => crate::framelog::flush(),
+                _ => {}
+            }
+        }
         match msg {
             WM_NCCALCSIZE if wp != 0 => {
                 let params = &mut *(lp as *mut NCCALCSIZE_PARAMS);

@@ -22,6 +22,7 @@ export component ParaText inherits Text {
     color: Theme.text;
     font-size: 13px;
     wrap: TextWrap.word-wrap;
+    min-width: 0; // a long word breaks anywhere: never the container's minimum width
     line-height-factor: self.lh / 1.34;
 }
 

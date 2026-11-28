@@ -3,7 +3,7 @@
 // REGISTRATION: each phase-1 area owns exactly one `export { ... } from` line below (its
 // globals). Add a new global of your area to your own line; touch nothing else here.
 // Structs and enums don't need exporting: Slint generates every type the UI uses.
-import { Theme, Icons, TipState, Overlay, FocusState, ToastStack, TooltipLayer } from "kit/kit.slint";
+import { Theme, Icons, TipState, Overlay, FocusState, ToastStack, TooltipLayer, Veil } from "kit/kit.slint";
 import { App, Caption, Route } from "shell/app.slint";
 import { WorkspaceScreen } from "areas/workspace/workspace-screen.slint";
 import { WorkspaceApi } from "areas/workspace/api.slint";
@@ -66,6 +66,17 @@ export component AppWindow inherits Window {
         } else if self.outside-seen == Overlay.popover-outside {
             root.focus-window();
         }
+    }
+    // motion-polish: a new screen (start <-> workspace, another workspace) fades in from the
+    // window colour. Not the first one after the splash: the app appears at once.
+    property <string> screen: App.route == Route.splash ? "" : App.route == Route.workspace ? "ws:" + App.ws.root
+        : App.route == Route.picker ? "picker" : App.route == Route.env-blocker ? "env" : "error";
+    property <string> shown-screen;
+    changed screen => {
+        if self.shown-screen != "" {
+            screen-veil.cover();
+        }
+        self.shown-screen = self.screen;
     }
     changed width => {
         Overlay.window-width = self.width;
@@ -134,6 +145,12 @@ export component AppWindow inherits Window {
         if App.route == Route.workspace: WorkspaceScreen {
             width: root.width;
             height: root.height;
+        }
+        screen-veil := Veil {
+            width: root.width;
+            height: root.height;
+            fill: Theme.bg-app;
+            duration: Theme.screen-fade;
         }
 
         // ---- floating layers, in React's z-index order ----

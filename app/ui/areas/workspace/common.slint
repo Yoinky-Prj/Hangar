@@ -447,7 +447,9 @@ export component KvText {
     // FlexboxLayout, which sizes both axes at once (KvWord)
     property <int> lines: max(1, round(t.preferred-height / root.line));
     out property <length> block: root.lines * root.line;
-    min-width: t.min-width;
+    // CSS overflow-wrap: anywhere: no word is a minimum (word-wrap breaks one that doesn't fit;
+    // Slint would otherwise make the longest word the minimum width, and with it the panel's)
+    min-width: 0;
     preferred-width: t.preferred-width;
     min-height: root.block;
     preferred-height: root.block;
@@ -475,7 +477,9 @@ export component KvText {
 
 // One word or phrase of a .kv value laid out in a FlexboxLayout (Changes, Upstream, Last commit):
 // one line, on CSS's line box (1.45 x the font size, glyphs centred as half-leading puts them).
-// KvText measures its lines from its width, which a FlexboxLayout can't give it.
+// KvText measures its lines from its width, which a FlexboxLayout can't give it. A word never
+// breaks here: a value whose longest word is wider than its column is laid out with KvText
+// instead (word-wrap, which breaks such a word anywhere: LastCommitValue, the Upstream row).
 export component KvWord inherits Text {
     font-size: 12.5px;
     color: Theme.text;
@@ -539,7 +543,7 @@ export component PathBar {
         border-width: 1px;
         border-color: root.hovered ? Theme.border : transparent;
         background: root.hovered ? Theme.bg-sunken : Theme.bg-sunken.with-alpha(Theme.bg-sunken.alpha / 255 * 0.65);
-        animate background, border-color { duration: Theme.dur-fast; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     HorizontalLayout {
         padding-left: 9px;
@@ -553,7 +557,7 @@ export component PathBar {
             color: root.hovered ? Theme.text : Theme.text-muted;
             vertical-alignment: center;
             overflow: elide;
-            animate color { duration: Theme.dur-fast; }
+            animate color { duration: root.hovered ? 0ms : Theme.dur-fast; }
         }
         VerticalLayout {
             alignment: center;
@@ -562,8 +566,8 @@ export component PathBar {
                 size: 12px;
                 tint: root.hovered ? Theme.text : Theme.text-muted;
                 opacity: root.hovered ? 0.95 : 0.45;
-                tint-duration: Theme.dur-fast;
-                animate opacity { duration: Theme.dur-fast; }
+                tint-duration: root.hovered ? 0ms : Theme.dur-fast;
+                animate opacity { duration: root.hovered ? 0ms : Theme.dur-fast; }
             }
         }
     }

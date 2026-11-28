@@ -123,12 +123,14 @@ component AccountView {
                     LineText {
                         text: App.account.login;
                         font-size: 15px;
+                        overflow: elide;
                         font-weight: 700;
                         color: Theme.text;
                     }
                     if App.account.name != "": LineText {
                         text: App.account.name;
                         font-size: 13px;
+                        overflow: elide;
                         color: Theme.text-secondary;
                     }
                     Rectangle {

@@ -19,7 +19,7 @@ component WinButton inherits Rectangle {
     width: 46px;
     background: root.pressed ? (root.close ? Theme.win-close-active : Theme.bg-active)
         : root.hovered ? (root.close ? Theme.win-close-hover : Theme.bg-hover) : transparent;
-    animate background { duration: Theme.d90; easing: Ease.out; }
+    animate background { duration: root.hovered ? 0ms : Theme.d90; easing: Ease.out; }
     accessible-role: AccessibleRole.button;
     accessible-label: root.tooltip;
     accessible-action-default => {
@@ -29,7 +29,7 @@ component WinButton inherits Rectangle {
         source: root.icon;
         size: 10px;
         tint: root.close && root.hovered ? #ffffff : root.hovered ? Theme.text : Theme.text-secondary;
-        tint-duration: Theme.d90;
+        tint-duration: root.hovered ? 0ms : Theme.d90;
     }
     ta := TouchArea {
         clicked => {

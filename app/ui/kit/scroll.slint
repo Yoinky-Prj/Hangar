@@ -1,7 +1,15 @@
 // A vertically scrolling area with the app's thin scrollbar (base.css ::-webkit-scrollbar):
 // an 8 px gutter, a 4 px pill thumb (2 px transparent border), at least 36 px long, no track
 // and no arrows. The thumb darkens on hover and while dragged (110 ms). The wheel scrolls
-// 100 px a notch like Chromium (Slint reports 60 px), eased over 120 ms.
+// 100 px a notch like Chromium (Slint reports 60 px).
+//
+// Smooth scrolling (motion-polish): wheel notches and the keyboard (`page`, `scroll-by`,
+// `scroll-home` / `scroll-end`, `reveal`) set a target offset and the content glides there
+// (Theme.scroll, 180 ms, Ease.scroll); each further notch moves the target and the glide
+// retargets from where the content is, so a fast spin stays smooth and never queues. Steps
+// under half a notch (a precision touchpad, a free-spinning wheel) and the dragged thumb follow
+// at once, and so does a clamp when the content or the area changes size. `scroll-y` (the
+// state) is always the target at once.
 //
 //   ScrollArea {
 //       content-height: list.preferred-height;
@@ -11,7 +19,12 @@
 // `inner-width` is the width left of the gutter (scrollbar-gutter: stable). Set `gutter-both`
 // for `scrollbar-gutter: stable both-edges` (the start screens), which keeps 8 px on the left
 // as well. Children are laid out by you; give them `width: parent.inner-width` (or less).
-import { Theme, Ease } from "../theme.slint";
+//
+// `fade-in()` lays a veil in `veil-color` (the background behind the content) over the visible
+// area and clears it (kit Veil, Theme.fade-in): call it when the content was replaced (a tab, a
+// view, the inspector's project). Without a `veil-color` it does nothing.
+import { Theme, Ease, Px } from "../theme.slint";
+import { Veil } from "motion.slint";
 
 export component ScrollArea inherits Rectangle {
     in property <length> content-height;
@@ -32,6 +45,7 @@ export component ScrollArea inherits Rectangle {
 
     // Scroll so that [top, top + h) is visible (e.g. keyboard selection in a list).
     public function reveal(top: length, h: length) {
+        root.direct = false;
         if top < root.scroll-y {
             root.target = top;
         } else if top + h > root.scroll-y + root.height {
@@ -40,20 +54,52 @@ export component ScrollArea inherits Rectangle {
         root.scroll-y = root.target;
     }
     public function scroll-to(y: length) {
+        root.direct = false;
         root.target = clamp(y, 0, root.max-scroll);
         root.scroll-y = root.target;
     }
+    // Keyboard scrolling (PageUp / PageDown / Space, Home / End), gliding like the wheel.
+    public function scroll-by(dy: length) {
+        root.direct = false;
+        root.target = clamp(root.target + dy, 0, root.max-scroll);
+        root.scroll-y = root.target;
+    }
+    // A page is Chromium's: 87.5 % of the visible height. `pages` 1 = down, -1 = up.
+    public function page(pages: float) {
+        let step = root.height * 0.875 * pages;
+        root.scroll-by(step);
+    }
+    public function scroll-home() {
+        root.scroll-to(0);
+    }
+    public function scroll-end() {
+        root.scroll-to(root.max-scroll);
+    }
+    in property <color> veil-color: transparent;
+    public function fade-in() {
+        if root.veil-color.alpha > 0 {
+            veil.cover();
+        }
+    }
 
     property <length> target: 0;
+    // The next change of scroll-y shows at once (a touchpad step, a clamp), not gliding.
+    property <bool> direct;
+    // where the content is drawn: -scroll-y, gliding
+    property <length> shown-y: -root.scroll-y;
+    animate shown-y { duration: root.dragging || root.direct ? 0ms : Theme.scroll; easing: Ease.scroll; }
     property <length> track: root.height - 4px;
     property <length> thumb-h: max(36px, root.track * root.height / max(1px, root.content-height));
-    property <length> thumb-y: 2px + (root.max-scroll > 0 ? (root.track - root.thumb-h) * clamp(root.scroll-y, 0, root.max-scroll) / root.max-scroll : 0);
+    // (the thumb follows the drawn offset, so it glides with the content)
+    property <length> thumb-y: 2px + (root.max-scroll > 0 ? (root.track - root.thumb-h) * clamp(-root.shown-y, 0, root.max-scroll) / root.max-scroll : 0);
     property <length> drag-start: 0;
     property <bool> dragging;
 
-    // Keep the offset valid when the content or the area changes size.
+    // Keep the offset valid when the content or the area changes size (at once: the content
+    // follows the window, it doesn't glide).
     changed max-scroll => {
         if root.scroll-y > root.max-scroll {
+            root.direct = true;
             root.scroll-y = root.max-scroll;
             root.target = root.scroll-y;
         }
@@ -71,17 +117,25 @@ export component ScrollArea inherits Rectangle {
             if root.max-scroll <= 0 || e.delta-y == 0 {
                 return reject;
             }
+            // a wheel notch is 60 px here; less is a touchpad or a free-spinning wheel
+            root.direct = abs(e.delta-y) < 30px;
             root.target = clamp(root.target - e.delta-y * 100 / 60, 0, root.max-scroll);
             root.scroll-y = root.target;
             accept
         }
         content := Rectangle {
-            y: -root.scroll-y;
+            // (on whole pixels while it glides: text and backgrounds move together)
+            y: Px.snap(root.shown-y, 1phx);
             width: root.width;
             height: max(root.content-height, root.height);
-            animate y { duration: root.dragging ? 0ms : Theme.d120; easing: Ease.out; }
             @children
         }
+    }
+
+    veil := Veil {
+        width: root.width;
+        height: root.height;
+        fill: root.veil-color;
     }
 
     if root.max-scroll > 0: Rectangle {
@@ -95,7 +149,7 @@ export component ScrollArea inherits Rectangle {
             border-radius: 2px;
             background: root.dragging || root.preview-active ? Theme.scroll-thumb-active
                 : (bar-ta.has-hover && bar-ta.mouse-y >= root.thumb-y && bar-ta.mouse-y <= root.thumb-y + root.thumb-h) || root.preview-hover ? Theme.scroll-thumb-hover : Theme.scroll-thumb;
-            animate background { duration: Theme.dur-fast; }
+            animate background { duration: bar-ta.has-hover || root.dragging ? 0ms : Theme.dur-fast; }
         }
         bar-ta := TouchArea {
             pointer-event(e) => {

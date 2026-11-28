@@ -4,6 +4,7 @@ import { Theme, Ease } from "../theme.slint";
 import { Preview, FocusState, FocusRing, FocusOutline, TipTrigger } from "base.slint";
 import { Icon } from "icon.slint";
 import { Icons } from "icons.slint";
+import { Glide } from "motion.slint";
 
 // The editable text of a field: a single-line TextInput that scrolls to keep the caret in
 // view (the logic of Slint's own LineEditBase), with a placeholder.
@@ -123,7 +124,7 @@ export component TextField {
             border-width: 1px;
             border-color: root.has-focus ? Theme.accent : root.hovered && root.enabled ? Theme.input-hover-border : Theme.border-strong;
             background: Theme.bg-surface;
-            animate border-color, background { duration: Theme.dur-fast; easing: Ease.out; }
+            animate border-color, background { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
         }
         ta := TouchArea {
             mouse-cursor: root.enabled ? MouseCursor.text : MouseCursor.not-allowed;
@@ -232,7 +233,7 @@ export component SearchField {
             : root.in-modal ? (root.hovered ? Theme.input-hover-border : Theme.border-strong)
             : root.hovered ? Theme.border : transparent;
         background: root.has-focus || root.in-modal ? Theme.bg-surface : Theme.bg-sunken;
-        animate border-color, background { duration: Theme.dur-fast; easing: Ease.out; }
+        animate border-color, background { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.text;
@@ -291,14 +292,14 @@ export component SearchField {
         height: 22px;
         border-radius: Theme.r-xs;
         background: clear-ta.has-hover ? Theme.bg-hover : transparent;
-        animate background { duration: Theme.dur-fast; }
+        animate background { duration: clear-ta.has-hover ? 0ms : Theme.dur-fast; }
         accessible-role: AccessibleRole.button;
         accessible-label: "Clear search";
         Icon {
             source: Icons.x;
             size: 13px;
             tint: clear-ta.has-hover ? Theme.text : Theme.text-muted;
-            tint-duration: Theme.dur-fast;
+            tint-duration: clear-ta.has-hover ? 0ms : Theme.dur-fast;
         }
         clear-ta := TouchArea {
             mouse-cursor: MouseCursor.pointer;
@@ -388,7 +389,7 @@ export component Checkbox {
                         border-width: 1.5px;
                         border-color: root.checked ? Theme.accent-solid : root.hovered ? Theme.accent : Theme.border-strong;
                         background: root.checked ? Theme.accent-solid : Theme.bg-surface;
-                        animate background, border-color { duration: Theme.dur-fast; easing: Ease.out; }
+                        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
                     }
                     Image {
                         width: root.tick;
@@ -438,7 +439,21 @@ export struct SegmentItem {
     label: string,
 }
 
-// .segmented: a pill row of options, one of them on.
+// .segmented button.on: fill, border, xs shadow (the gliding pill).
+component PillLook inherits Rectangle {
+    Rectangle {
+        border-radius: Theme.r-sm;
+        border-width: 1px;
+        border-color: Theme.segmented-on-border;
+        background: Theme.segmented-on-bg;
+        drop-shadow-offset-y: Theme.shadow-xs.a.y;
+        drop-shadow-blur: Theme.shadow-xs.a.blur;
+        drop-shadow-color: Theme.shadow-xs.a.color;
+    }
+}
+
+// .segmented: a pill row of options, one of them on. The "on" pill (fill, border, xs shadow)
+// glides to the option picked and takes its width (kit Glide, motion-polish).
 //   Segmented { items: [{ id: "projects", label: "Projects" }, { id: "reference", label: "Reference" }];
 //               value <=> root.section; }
 export component Segmented {
@@ -458,6 +473,18 @@ export component Segmented {
         border-width: 1px;
         border-color: Theme.border;
     }
+    // button.on (the old spot of a far jump fades out below)
+    pill := Glide {
+        PillLook { }
+    }
+    if pill.trail-level > 0: Rectangle {
+        x: pill.trail-x;
+        y: pill.trail-y;
+        width: pill.trail-w;
+        height: pill.trail-h;
+        opacity: pill.trail-level;
+        PillLook { }
+    }
     row := HorizontalLayout {
         x: 4px;
         y: 4px;
@@ -466,17 +493,26 @@ export component Segmented {
         for item in root.items: seg := Rectangle {
             property <bool> on: item.id == root.value;
             property <bool> hovered: seg-ta.has-hover || root.preview-hover == item.id;
+            function report() {
+                if self.on {
+                    pill.place(item.id, row.x + self.x, row.y + self.y, self.width, self.height);
+                }
+            }
+            init => {
+                self.report();
+            }
+            changed on => {
+                self.report();
+            }
+            changed x => {
+                self.report();
+            }
+            changed width => {
+                self.report();
+            }
             min-width: seg-text.preferred-width + 24px;
             preferred-width: seg-text.preferred-width + 24px;
             height: 25px;
-            border-radius: Theme.r-sm;
-            border-width: 1px;
-            border-color: self.on ? Theme.segmented-on-border : transparent;
-            background: self.on ? Theme.segmented-on-bg : transparent;
-            drop-shadow-offset-y: self.on ? Theme.shadow-xs.a.y : 0;
-            drop-shadow-blur: self.on ? Theme.shadow-xs.a.blur : 0;
-            drop-shadow-color: self.on ? Theme.shadow-xs.a.color : transparent;
-            animate background, border-color { duration: Theme.dur-fast; }
             accessible-role: AccessibleRole.button;
             accessible-label: item.label;
             accessible-checked: self.on;
@@ -487,7 +523,7 @@ export component Segmented {
                 color: seg.on || seg.hovered ? Theme.text : Theme.text-secondary;
                 vertical-alignment: center;
                 horizontal-alignment: center;
-                animate color { duration: Theme.dur-fast; }
+                animate color { duration: seg.hovered ? 0ms : Theme.dur-fast; }
             }
             seg-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;

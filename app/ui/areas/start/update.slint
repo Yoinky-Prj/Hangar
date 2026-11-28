@@ -29,7 +29,7 @@ export component UpdateButton {
         border-width: 1px;
         border-color: root.hovered ? Theme.ok : Theme.ok-border;
         background: root.hovered ? Theme.ok : Theme.ok-soft;
-        animate background, border-color { duration: Theme.dur-fast; easing: Ease.out; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
         row := HorizontalLayout {
             padding-left: 11px;
             padding-right: 11px;
@@ -40,7 +40,7 @@ export component UpdateButton {
                     source: Icons.circle-arrow-up;
                     size: 13px;
                     tint: root.hovered ? Theme.update-hover-text : Theme.ok;
-                    tint-duration: Theme.dur-fast;
+                    tint-duration: root.hovered ? 0ms : Theme.dur-fast;
                 }
             }
             Text {
@@ -49,7 +49,7 @@ export component UpdateButton {
                 font-weight: 600;
                 color: root.hovered ? Theme.update-hover-text : Theme.ok;
                 vertical-alignment: center;
-                animate color { duration: Theme.dur-fast; easing: Ease.out; }
+                animate color { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
             }
         }
         FocusOutline {

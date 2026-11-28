@@ -1,6 +1,6 @@
 // .card, .kv, .progress (determinate and indeterminate), JobBar (common.tsx), kbd,
 // .empty and .panel-card.
-import { Theme, Ease } from "../theme.slint";
+import { Theme, Ease, Px } from "../theme.slint";
 import { Specular, Shadow } from "base.slint";
 import { Icon } from "icon.slint";
 
@@ -210,6 +210,7 @@ export component EmptyState {
             color: Theme.text-secondary;
             horizontal-alignment: center;
             wrap: word-wrap;
+            min-width: 0; // a long word breaks anywhere: never the container's minimum width
         }
         HorizontalLayout {
             alignment: center;
@@ -225,7 +226,7 @@ export component PanelCard {
     in property <length> spacing: 0;
     property <bool> mounted;
     property <float> shown: root.mounted ? 1 : 0;
-    property <length> rise: (1 - root.shown) * 4px;
+    property <length> rise: Px.snap((1 - root.shown) * 4px, 1phx);
     animate shown { duration: Theme.dur-med; easing: Ease.spring; }
     min-width: body.min-width;
     preferred-width: body.preferred-width;

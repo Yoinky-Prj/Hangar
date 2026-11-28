@@ -1,6 +1,6 @@
 // Sidebar.tsx: Add project, the section / view list with counts, categories, needs setup, the
 // GitHub account and Settings (workspace.css .sidebar, .side-*).
-import { Theme, Ease, Icons, Icon, Button, ButtonKind, ButtonSize, Dot, Specular, FocusOutline, FocusState, TipTrigger, ScrollArea } from "../../kit/kit.slint";
+import { Theme, Ease, Icons, Icon, Button, ButtonKind, ButtonSize, Dot, Specular, FocusOutline, FocusState, TipTrigger, ScrollArea, Glide } from "../../kit/kit.slint";
 import { Category, Account, AccountState, Section } from "../../api/types.slint";
 import { ViewRef, ViewKind, ViewCounts } from "api.slint";
 
@@ -29,7 +29,7 @@ component AddButton {
         border-width: 1px;
         border-color: root.hovered ? Theme.accent-solid-hover : Theme.accent-solid-border;
         background: root.pressed ? Theme.accent-solid-active : root.hovered ? Theme.accent-solid-hover : Theme.accent-solid;
-        animate background, border-color { duration: Theme.dur-fast; easing: Ease.out; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
         drop-shadow-offset-y: root.hovered ? 3px : 1px;
         drop-shadow-blur: root.hovered ? 10px : 3px;
         drop-shadow-color: root.hovered ? Theme.accent-solid-glow-hover : Theme.accent-solid-glow;
@@ -121,7 +121,42 @@ component AddButton {
     }
 }
 
-// <button className="side-item [tone-x] [on]">: icon, label, count.
+// The --item-accent of a tone: projects / reference / archive / warn ("" = the accent).
+global SideTone {
+    public pure function accent(tone: string) -> color {
+        if tone == "projects" { return Theme.sec-projects; }
+        if tone == "reference" { return Theme.sec-reference; }
+        if tone == "archive" { return Theme.sec-archive; }
+        if tone == "warn" { return Theme.warn; }
+        return Theme.accent;
+    }
+}
+
+// .side-item.on: the surface, xs shadow and the 3 px ::before bar in the view's accent. Drawn
+// by the sidebar's gliding indicator (and the fading old spot of a far jump).
+component SideOnLook inherits Rectangle {
+    in property <color> bar;
+    Rectangle {
+        border-radius: Theme.r-md;
+        background: Theme.bg-surface;
+        drop-shadow-offset-y: Theme.shadow-xs.a.y;
+        drop-shadow-blur: Theme.shadow-xs.a.blur;
+        drop-shadow-color: Theme.shadow-xs.a.color;
+    }
+    Rectangle {
+        x: 3px;
+        y: 7px;
+        width: 3px;
+        height: parent.height - 14px;
+        border-radius: 1.5px;
+        background: root.bar;
+        animate background { duration: Theme.slide; easing: Ease.out; }
+    }
+}
+
+// <button className="side-item [tone-x] [on]">: icon, label, count. The "on" surface, shadow
+// and bar are the sidebar's gliding indicator (kit Glide); the item reports where it is
+// (`placed`, in the nav column's coordinates: `offset-y` is its container's y there).
 component SideItem {
     in property <image> icon;
     // A category: a colour dot instead of the icon.
@@ -135,12 +170,12 @@ component SideItem {
     in property <bool> on;
     in property <bool> compact;
     in property <string> tooltip;
+    in property <length> offset-y;
     callback clicked();
+    // While on: where it is (y in the nav column, height).
+    callback placed(length, length);
     property <bool> hovered: ta.has-hover;
-    property <color> item-accent: root.tone == "projects" ? Theme.sec-projects
-        : root.tone == "reference" ? Theme.sec-reference
-        : root.tone == "archive" ? Theme.sec-archive
-        : root.tone == "warn" ? Theme.warn : Theme.accent;
+    property <color> item-accent: SideTone.accent(root.tone);
     property <color> ink: root.on || root.hovered ? Theme.text : Theme.text-secondary;
     height: root.compact ? 28px : 32px;
     accessible-role: AccessibleRole.button;
@@ -148,23 +183,31 @@ component SideItem {
     accessible-action-default => {
         root.clicked();
     }
-    // .side-item.on: surface + the xs shadow
+    function report() {
+        if root.on {
+            root.placed(root.offset-y + root.y, root.height);
+        }
+    }
+    init => {
+        root.report();
+    }
+    changed on => {
+        root.report();
+    }
+    changed y => {
+        root.report();
+    }
+    changed height => {
+        root.report();
+    }
+    changed offset-y => {
+        root.report();
+    }
+    // hover, at once and fading out (.side-item.on's surface is the indicator, under the items)
     Rectangle {
         border-radius: Theme.r-md;
-        background: root.on ? Theme.bg-surface : root.hovered ? Theme.bg-hover : transparent;
-        animate background { duration: Theme.dur-fast; easing: Ease.out; }
-        drop-shadow-offset-y: root.on ? Theme.shadow-xs.a.y : 0;
-        drop-shadow-blur: root.on ? Theme.shadow-xs.a.blur : 0;
-        drop-shadow-color: root.on ? Theme.shadow-xs.a.color : transparent;
-    }
-    // ::before: the 3 px accent bar
-    if root.on: Rectangle {
-        x: 3px;
-        y: 7px;
-        width: 3px;
-        height: parent.height - 14px;
-        border-radius: 1.5px;
-        background: root.item-accent;
+        background: !root.on && root.hovered ? Theme.bg-hover : transparent;
+        animate background { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
     }
     HorizontalLayout {
         padding-left: 13px;
@@ -176,7 +219,7 @@ component SideItem {
                 source: root.icon;
                 size: 15px;
                 tint: root.on ? root.item-accent : root.hovered ? Theme.text-secondary : Theme.text-muted;
-                tint-duration: Theme.dur-fast;
+                tint-duration: root.hovered ? 0ms : Theme.dur-fast;
             }
         }
         if root.is-dot: VerticalLayout {
@@ -194,7 +237,7 @@ component SideItem {
             color: root.ink;
             vertical-alignment: center;
             overflow: elide;
-            animate color { duration: Theme.dur-fast; easing: Ease.out; }
+            animate color { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
         }
         // .count: margin-left auto, padding 1px 6px, pill, 11px / 500 (600 when on / warn)
         if root.show-count: VerticalLayout {
@@ -306,7 +349,7 @@ component AccountButton {
     Rectangle {
         border-radius: Theme.r-md;
         background: root.hovered ? Theme.bg-hover : transparent;
-        animate background { duration: Theme.dur-fast; }
+        animate background { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     HorizontalLayout {
         // padding 0 8px inside the 1 px (transparent) border
@@ -338,7 +381,7 @@ component AccountButton {
                 source: Icons.github-mark;
                 size: 16px;
                 tint: root.hovered ? Theme.text : Theme.text-secondary;
-                tint-duration: Theme.dur-fast;
+                tint-duration: root.hovered ? 0ms : Theme.dur-fast;
             }
         }
         Text {
@@ -349,7 +392,7 @@ component AccountButton {
             color: root.hovered ? Theme.text : Theme.text-secondary;
             vertical-alignment: center;
             overflow: elide;
-            animate color { duration: Theme.dur-fast; }
+            animate color { duration: root.hovered ? 0ms : Theme.dur-fast; }
         }
         if root.signed-in: VerticalLayout {
             alignment: center;
@@ -398,6 +441,8 @@ export component Sidebar {
     in property <ViewCounts> counts;
     in property <[Category]> categories;
     in property <ViewRef> view;
+    // The view has an item here (WorkspaceApi.view-listed).
+    in property <bool> view-listed: true;
     in property <AccountState> account-state;
     in property <Account> account;
     // The avatar, scaled for the sidebar (WorkspaceApi.avatar).
@@ -416,6 +461,12 @@ export component Sidebar {
     property <bool> sec-on-archive: root.view.kind == ViewKind.section && root.view.section == Section.archive;
     property <length> group-gap: root.compact ? 8px : 14px;
     property <length> item-gap: 2px;
+    // the on item's --item-accent (the indicator's bar)
+    property <string> view-tone: root.view.kind == ViewKind.unmanaged ? "warn"
+        : root.view.kind != ViewKind.section ? ""
+        : root.view.section == Section.projects ? "projects"
+        : root.view.section == Section.reference ? "reference" : "archive";
+    property <color> view-accent: SideTone.accent(root.view-tone);
 
     Rectangle {
         background: Theme.bg-sidebar;
@@ -446,6 +497,27 @@ export component Sidebar {
         nav := ScrollArea {
             vertical-stretch: 1;
             content-height: nav-col.preferred-height;
+            // .side-item.on, gliding from item to item (motion-polish); more than ten items
+            // away it crosses over (the old spot fades out below). Its x and width follow the
+            // column, live.
+            glide := Glide {
+                x: 8px;
+                width: nav.inner-width - 16px;
+                active: root.view-listed;
+                SideOnLook {
+                    bar: root.view-accent;
+                }
+            }
+            if glide.trail-level > 0: Rectangle {
+                x: 8px;
+                y: glide.trail-y;
+                width: nav.inner-width - 16px;
+                height: glide.trail-h;
+                opacity: glide.trail-level;
+                SideOnLook {
+                    bar: root.view-accent;
+                }
+            }
             nav-col := VerticalLayout {
                 x: 0;
                 width: nav.inner-width;
@@ -465,6 +537,10 @@ export component Sidebar {
                     tone: "projects";
                     count: root.counts.projects;
                     on: root.sec-on-projects;
+                    offset-y: nav-col.y;
+                    placed(y, h) => {
+                        glide.place("projects", 0, y, 0, h);
+                    }
                     compact: root.compact;
                     clicked => {
                         root.set-view({ kind: ViewKind.section, section: Section.projects, category: "" });
@@ -479,6 +555,10 @@ export component Sidebar {
                     tone: "reference";
                     count: root.counts.reference;
                     on: root.sec-on-reference;
+                    offset-y: nav-col.y;
+                    placed(y, h) => {
+                        glide.place("reference", 0, y, 0, h);
+                    }
                     compact: root.compact;
                     clicked => {
                         root.set-view({ kind: ViewKind.section, section: Section.reference, category: "" });
@@ -493,6 +573,10 @@ export component Sidebar {
                     tone: "archive";
                     count: root.counts.archive;
                     on: root.sec-on-archive;
+                    offset-y: nav-col.y;
+                    placed(y, h) => {
+                        glide.place("archive", 0, y, 0, h);
+                    }
                     compact: root.compact;
                     clicked => {
                         root.set-view({ kind: ViewKind.section, section: Section.archive, category: "" });
@@ -506,6 +590,10 @@ export component Sidebar {
                     text: "All active";
                     count: root.counts.all;
                     on: root.view.kind == ViewKind.all;
+                    offset-y: nav-col.y;
+                    placed(y, h) => {
+                        glide.place("all", 0, y, 0, h);
+                    }
                     compact: root.compact;
                     clicked => {
                         root.set-view({ kind: ViewKind.all, section: Section.projects, category: "" });
@@ -538,7 +626,7 @@ export component Sidebar {
                         line-height-factor: Theme.lh-150;
                     }
                 }
-                for c[i] in root.categories: VerticalLayout {
+                for c[i] in root.categories: cat-row := VerticalLayout {
                     padding-bottom: root.item-gap;
                     SideItem {
                         is-dot: true;
@@ -547,13 +635,17 @@ export component Sidebar {
                         count: root.counts.categories[i];
                         on: root.view.kind == ViewKind.category && root.view.category == c.id;
                         compact: root.compact;
+                        offset-y: nav-col.y + cat-row.y;
+                        placed(y, h) => {
+                            glide.place("cat:" + c.id, 0, y, 0, h);
+                        }
                         clicked => {
                             root.set-view({ kind: ViewKind.category, section: Section.projects, category: c.id });
                         }
                     }
                 }
                 // ---- Needs setup ----
-                if root.counts.unmanaged > 0: VerticalLayout {
+                if root.counts.unmanaged > 0: setup-group := VerticalLayout {
                     // margins collapse: the last category's 2 px is part of the 14 / 8
                     padding-top: root.categories.length > 0 ? root.group-gap - root.item-gap : root.group-gap;
                     SideTitle {
@@ -567,6 +659,10 @@ export component Sidebar {
                         count: root.counts.unmanaged;
                         on: root.view.kind == ViewKind.unmanaged;
                         compact: root.compact;
+                        offset-y: nav-col.y + setup-group.y;
+                        placed(y, h) => {
+                            glide.place("unmanaged", 0, y, 0, h);
+                        }
                         clicked => {
                             root.set-view({ kind: ViewKind.unmanaged, section: Section.projects, category: "" });
                         }

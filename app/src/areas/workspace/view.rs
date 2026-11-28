@@ -13,8 +13,8 @@ use slint::{ComponentHandle, Model, ModelRc};
 use super::{State, Ws};
 use crate::convert;
 use crate::ui::{
-    self, AttentionRow, CatToggle, DetailKind, DetailView, ListRow, RowKind, Section, Sort, StatusState, SubIssues, SubItem, ViewCounts, ViewKind,
-    ViewRef, WorkspaceApi,
+    self, AttentionRow, CatToggle, DetailKind, DetailView, ListRow, RowKind, Section, Sort, StatusState, SubIssues, SubItem, Theme, ViewCounts,
+    ViewKind, ViewRef, WorkspaceApi,
 };
 
 type Project = core::workspace::ProjectEntry;
@@ -310,6 +310,8 @@ fn project_row(st: &mut State, p: &Project, cats: &[core::workspace::Category]) 
         sub_head: Default::default(),
         busy: st.busy.get(&p.path).copied().unwrap_or("").into(),
         status: ui_status,
+        enter: false,
+        leaving: false,
     }
 }
 
@@ -402,7 +404,17 @@ pub fn refresh(ws: &Ws) {
     let any_cats = shown.iter().any(|p| p.meta.as_ref().is_some_and(|m| m.categories.iter().any(|id| cats.iter().any(|c| &c.id == id))));
     let rows = rows(st, &shown, cats);
     st.row_keys = rows.iter().map(|r| (r.key.to_string(), r.kind == RowKind::Sub, r.project.path.to_string(), r.has_subs)).collect();
+    let (rows, next) = reflow(st, &ws.rows, rows, app.global::<Theme>().get_reflow());
     update_model(&ws.rows, rows);
+    if let Some(after) = next {
+        // drop the closed rows once they've animated out
+        let me = ws.me.clone();
+        slint::Timer::single_shot(after, move || {
+            if let Some(ws) = me.upgrade() {
+                ws.refresh_view();
+            }
+        });
+    }
     api.set_shown_count(shown.len() as i32);
     api.set_total_in_view(total as i32);
     api.set_any_cats(any_cats);
@@ -429,6 +441,16 @@ pub fn refresh(ws: &Ws) {
         unmanaged: count(&|p| !p.managed),
         categories: stable(&mut st.cache.counts_cats, per_cat),
     };
+    // Where the gliding indicators show (motion-polish): the view's sidebar item exists, the
+    // selected key is a row of the list.
+    let view_listed = match view.kind {
+        ViewKind::Category => cats.iter().any(|c| c.id == view.category.as_str()),
+        ViewKind::Unmanaged => counts.unmanaged > 0,
+        _ => true,
+    };
+    api.set_view_listed(view_listed);
+    let selected_key = api.get_selected();
+    api.set_selected_listed(!selected_key.is_empty() && st.row_keys.iter().any(|k| k.0 == selected_key.as_str()));
     if api.get_counts() != counts {
         api.set_counts(counts);
     }
@@ -540,6 +562,53 @@ fn set_detail(api: &WorkspaceApi, kind: DetailKind, row: ListRow, view: DetailVi
         api.set_detail_view(view);
     }
     api.set_detail(kind);
+}
+
+/// Submodule rows open and close (motion-polish; React snapped them in and out). A sub row whose
+/// parent was already listed is new because it was expanded (or its submodules just loaded):
+/// it's marked `enter`. One that went while its parent stays (collapsed) is kept, `leaving`,
+/// after its parent's rows for `ms` (Theme.reflow), then dropped; returns when to look again.
+/// Rows that come and go with their parent (a view switch, search) just appear. With reduce
+/// motion (`ms` 0) nothing is marked.
+fn reflow(st: &mut State, model: &slint::VecModel<ListRow>, mut rows: Vec<ListRow>, ms: i64) -> (Vec<ListRow>, Option<std::time::Duration>) {
+    use std::collections::HashSet;
+    use std::time::{Duration, Instant};
+    if ms <= 0 {
+        st.leaving.clear();
+        return (rows, None);
+    }
+    let now = Instant::now();
+    let old: Vec<ListRow> = model.iter().collect();
+    let listed: HashSet<String> = old.iter().filter(|r| !r.leaving).map(|r| r.key.to_string()).collect();
+    for r in rows.iter_mut() {
+        if r.kind == RowKind::Sub && !listed.contains(r.key.as_str()) && listed.contains(r.project.path.as_str()) {
+            r.enter = true;
+        }
+    }
+    let keys: HashSet<String> = rows.iter().map(|r| r.key.to_string()).collect();
+    let mut keep: Vec<ListRow> = Vec::new();
+    for r in &old {
+        if r.kind != RowKind::Sub || keys.contains(r.key.as_str()) || !keys.contains(r.project.path.as_str()) {
+            continue;
+        }
+        // (a frame past the animation, so its last frame is drawn, as src/shell/layers.rs)
+        let until = *st.leaving.entry(r.key.to_string()).or_insert(now + Duration::from_millis(ms as u64 + 20));
+        if until > now {
+            keep.push(ListRow { leaving: true, enter: false, ..r.clone() });
+        }
+    }
+    st.leaving.retain(|k, _| keep.iter().any(|r| r.key.as_str() == k));
+    for r in keep {
+        let parent = r.project.path.clone();
+        let Some(pi) = rows.iter().position(|x| x.kind == RowKind::Project && x.key == parent) else { continue };
+        let mut at = pi + 1;
+        while at < rows.len() && rows[at].kind == RowKind::Sub && rows[at].project.path == parent {
+            at += 1;
+        }
+        rows.insert(at, r);
+    }
+    let next = st.leaving.values().min().map(|t| t.saturating_duration_since(now));
+    (rows, next)
 }
 
 /// Write `rows` into the list model: row by row when the keys are the same (only rows that

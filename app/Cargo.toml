@@ -15,6 +15,11 @@ default = []
 # FemtoVG on OpenGL, selectable with HANGAR_RENDERER=femtovg (`cargo build --features opengl`).
 # Hangar ships the software renderer only (0.8 MB smaller).
 opengl = ["slint/renderer-femtovg"]
+# HANGAR_FRAMELOG=<file> in a release build (src/framelog.rs; debug builds always have it).
+framelog = []
+# HANGAR_DRIVE=<folder> in a release build (src/drive.rs; debug builds always have it): measuring
+# a release build without desktop input.
+drive = []
 
 [dependencies]
 slint = { version = "1.19.1", default-features = false, features = [

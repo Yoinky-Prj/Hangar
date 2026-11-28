@@ -5,7 +5,7 @@
 // Esc to undo then close, Enter or an outside press to close. Rust keeps the picker's model
 // (src/areas/settings/color.rs) and publishes it as SettingsApi.picker; this draws it and
 // reports the pointer, keys and typing.
-import { Theme, Ease, Overlay, Rect, FocusState, FocusOutline, TipTrigger, Shadow, Specular, Button, ButtonKind, TextField, Segmented } from "../../kit/kit.slint";
+import { Theme, Ease, Px, Overlay, Rect, FocusState, FocusOutline, TipTrigger, Shadow, Specular, Button, ButtonKind, TextField, Segmented } from "../../kit/kit.slint";
 import { SettingsApi } from "api.slint";
 
 // <input type="color">: base.css's 30 px swatch (strong border, 3 px padding, 5 px inner
@@ -47,7 +47,7 @@ export component ColorSwatch {
     }
     property <bool> hovered: ta.has-hover || root.owns;
     property <float> scale: root.hovered ? 1.04 : 1;
-    animate scale { duration: Theme.dur-fast; }
+    animate scale { duration: root.hovered ? 0ms : Theme.dur-fast; }
     property <bool> focus-visible: fs.has-focus && FocusState.keyboard;
     width: 30px;
     height: 30px;
@@ -65,7 +65,7 @@ export component ColorSwatch {
         border-width: 1px;
         border-color: root.hovered ? Theme.accent : Theme.border-strong;
         background: Theme.bg-surface;
-        animate border-color { duration: Theme.dur-fast; }
+        animate border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
         Rectangle {
             x: 4px * root.scale;
             y: 4px * root.scale;
@@ -285,7 +285,7 @@ export component ColorPicker {
     }
 
     root-fs := FocusScope {
-        y: (1 - root.shown) * (root.flip ? -4px : 4px);
+        y: Px.snap((1 - root.shown) * (root.flip ? -4px : 4px), 1phx);
         opacity: root.shown;
         key-pressed(e) => {
             if root.closing {

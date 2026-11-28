@@ -11,12 +11,13 @@
 // src/shell/layers.rs), so the one that closed can stay `closing` while its entrance plays
 // backwards. Its state has already changed; it takes no input (any press, wheel or key drops
 // the closing instances before Slint handles it).
-import { Theme, Ease } from "../theme.slint";
+import { Theme, Ease, Px } from "../theme.slint";
 import { Preview, FocusState, TipState, TipTrigger, Shadow, Specular, FocusOutline, Heading } from "base.slint";
 import { Icon, Spinner } from "icon.slint";
 import { Icons } from "icons.slint";
 import { Button, ButtonKind, ButtonSize } from "button.slint";
 import { ScrollArea } from "scroll.slint";
+import { Glide } from "motion.slint";
 
 export struct Rect {
     x: length,
@@ -98,6 +99,10 @@ export component Toast {
     in property <string> text;
     // Dismissed: toast-in backwards (falls 8 px and fades).
     in property <bool> closing;
+    // In the ToastStack: its slot (and the 8 px gap above it) opens as it comes in and closes
+    // as it goes, with its entrance / exit, so the others slide rather than jump
+    // (motion-polish). The card stays at full height on the slot's bottom edge.
+    in property <bool> in-stack;
     callback dismiss();
     property <color> stripe: root.kind == ToastKind.ok ? Theme.ok : root.kind == ToastKind.error ? Theme.danger : Theme.accent;
     mount := Mount {
@@ -105,27 +110,32 @@ export component Toast {
         closing: root.closing;
         exit-duration: Theme.exit-toast;
     }
+    property <length> full-h: max(body.min-height, body.preferred-height);
+    property <length> slot-h: root.in-stack ? Px.snap((root.full-h + 8px) * mount.shown, 1phx) : root.full-h;
     min-width: body.min-width;
     preferred-width: body.preferred-width;
-    min-height: body.min-height;
-    preferred-height: body.preferred-height;
+    min-height: root.slot-h;
+    preferred-height: root.slot-h;
+    max-height: root.slot-h;
     opacity: mount.shown;
     accessible-role: AccessibleRole.text;
     accessible-label: root.text;
     // toast-in: translateY(8px) scale(.97) -> none (the scale is left out: no transforms in
     // the software renderer)
-    property <length> rise: (1 - mount.shown) * 8px;
+    property <length> rise: Px.snap((1 - mount.shown) * 8px, 1phx);
+    // the card's top: on the slot's bottom edge, plus the rise
+    property <length> card-y: root.height - root.full-h + root.rise;
     Shadow {
-        y: root.rise;
+        y: root.card-y;
         width: root.width;
-        height: root.height;
+        height: root.full-h;
         elevation: Theme.shadow-md;
         radius: 10px;
     }
     Rectangle {
-        y: root.rise;
+        y: root.card-y;
         width: root.width;
-        height: root.height;
+        height: root.full-h;
         border-radius: 10px;
         border-width: 1px;
         border-color: Theme.border-strong;
@@ -157,9 +167,9 @@ export component Toast {
         }
     }
     body := HorizontalLayout {
-        y: root.rise;
+        y: root.card-y;
         width: root.width;
-        height: root.height;
+        height: root.full-h;
         padding-left: 3px + 14px;
         padding-right: 1px + 12px;
         padding-top: 1px + 11px;
@@ -180,6 +190,7 @@ export component Toast {
             font-size: 12.5px;
             color: Theme.text;
             wrap: word-wrap;
+            min-width: 0; // a long word breaks anywhere: never the container's minimum width
             // line-height 1.45
             line-height-factor: 12.5px * 1.45 / max(0.1px, lines-probe.preferred-height / 10);
             vertical-alignment: top;
@@ -193,14 +204,14 @@ export component Toast {
                 height: 22px;
                 border-radius: Theme.r-xs;
                 background: x-ta.has-hover ? Theme.bg-hover : transparent;
-                animate background { duration: Theme.dur-fast; }
+                animate background { duration: x-ta.has-hover ? 0ms : Theme.dur-fast; }
                 accessible-role: AccessibleRole.button;
                 accessible-label: "Dismiss";
                 Icon {
                     source: Icons.x;
                     size: 14px;
                     tint: x-ta.has-hover ? Theme.text : Theme.text-muted;
-                    tint-duration: Theme.dur-fast;
+                    tint-duration: x-ta.has-hover ? 0ms : Theme.dur-fast;
                 }
                 x-ta := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
@@ -226,8 +237,9 @@ export component ToastStack {
         y: root.height - self.preferred-height - 16px;
         width: root.w;
         height: self.preferred-height;
-        spacing: 8px;
+        // (each toast keeps the 8 px gap above it in its own slot)
         for t in root.items: Toast {
+            in-stack: true;
             kind: t.kind;
             text: t.text;
             closing: t.leaving;
@@ -322,7 +334,7 @@ export component Modal {
         // fades out in 140 ms)
         dialog := Rectangle {
             x: (root.width - root.dlg-w) / 2;
-            y: (root.height - root.dlg-h) / 2 + (1 - dialog-mount.shown) * 6px;
+            y: Px.snap((root.height - root.dlg-h) / 2 + (1 - dialog-mount.shown) * 6px, 1phx);
             width: root.dlg-w;
             height: root.dlg-h;
             opacity: dialog-mount.shown;
@@ -406,6 +418,15 @@ export struct TabItem {
 }
 
 // .tabs under the modal head. `disabled` (a job is running) leaves only the current tab.
+// .tabs button.on::after (the gliding underline)
+component UnderlineLook inherits Rectangle {
+    Rectangle {
+        border-top-left-radius: 2px;
+        border-top-right-radius: 2px;
+        background: Theme.accent;
+    }
+}
+
 export component ModalTabs {
     in property <[TabItem]> tabs;
     in-out property <string> value;
@@ -424,7 +445,7 @@ export component ModalTabs {
         height: 1px;
         background: Theme.border;
     }
-    HorizontalLayout {
+    tab-row-layout := HorizontalLayout {
         padding-left: 16px;
         padding-right: 16px;
         padding-top: 8px;
@@ -435,13 +456,31 @@ export component ModalTabs {
             property <bool> on: t.id == root.value;
             property <bool> off: root.disabled && !self.on;
             property <bool> hovered: tab-ta.has-hover && !self.on && !self.off && !root.locked;
+            // While on: the underline glides here (6 px in from each side, on the bottom edge).
+            function report() {
+                if self.on {
+                    underline.place(t.id, tab-row-layout.x + self.x + 6px, tab-row-layout.y + self.y + self.height - 2px, self.width - 12px, 2px);
+                }
+            }
+            init => {
+                self.report();
+            }
+            changed on => {
+                self.report();
+            }
+            changed x => {
+                self.report();
+            }
+            changed width => {
+                self.report();
+            }
             min-width: tab-row.preferred-width;
             height: 34px;
             border-top-left-radius: Theme.r-sm;
             border-top-right-radius: Theme.r-sm;
             background: self.hovered ? Theme.bg-hover : transparent;
             opacity: self.off ? 0.4 : 1;
-            animate background { duration: Theme.dur-fast; }
+            animate background { duration: self.hovered ? 0ms : Theme.dur-fast; }
             accessible-role: AccessibleRole.tab;
             accessible-label: t.label;
             accessible-checked: self.on;
@@ -455,6 +494,7 @@ export component ModalTabs {
                         source: t.icon;
                         size: 14px;
                         tint: tab.on ? Theme.accent : tab.hovered ? Theme.text : Theme.text-secondary;
+                        tint-duration: tab.hovered ? 0ms : Theme.dur-fast;
                         opacity: tab.on ? 1 : 0.78;
                     }
                 }
@@ -464,18 +504,8 @@ export component ModalTabs {
                     font-weight: tab.on ? 600 : Theme.medium;
                     color: tab.on || tab.hovered ? Theme.text : Theme.text-secondary;
                     vertical-alignment: center;
-                    animate color { duration: Theme.dur-fast; }
+                    animate color { duration: tab.hovered ? 0ms : Theme.dur-fast; }
                 }
-            }
-            // .tabs button.on::after: 2 px accent underline, 6 px in from each side
-            if tab.on: Rectangle {
-                x: 6px;
-                y: parent.height - 2px;
-                width: parent.width - 12px;
-                height: 2px;
-                border-top-left-radius: 2px;
-                border-top-right-radius: 2px;
-                background: Theme.accent;
             }
             tab-ta := TouchArea {
                 enabled: !root.locked;
@@ -489,6 +519,19 @@ export component ModalTabs {
             }
         }
     }
+    // .tabs button.on::after: the 2 px accent underline, gliding from tab to tab and taking
+    // the new tab's width (motion-polish; the old spot of a far jump fades out below)
+    underline := Glide {
+        UnderlineLook { }
+    }
+    if underline.trail-level > 0: Rectangle {
+        x: underline.trail-x;
+        y: underline.trail-y;
+        width: underline.trail-w;
+        height: underline.trail-h;
+        opacity: underline.trail-level;
+        UnderlineLook { }
+    }
 }
 
 // .modal-body: scrolls, 16 / 12 / 18 / 20 padding with a stable 8 px scrollbar gutter. With
@@ -498,6 +541,11 @@ export component ModalBody {
     in property <bool> flush;
     in property <bool> locked;
     in property <length> spacing: 0;
+    // The body's content was replaced (a tab): it fades in from `veil-color` (ScrollArea).
+    in property <color> veil-color: transparent;
+    public function fade-in() {
+        scroll.fade-in();
+    }
     vertical-stretch: 1;
     min-height: 0;
     preferred-height: root.flush ? inner.preferred-height : inner.preferred-height;
@@ -507,6 +555,7 @@ export component ModalBody {
         width: root.width;
         height: root.height;
         content-height: inner.preferred-height;
+        veil-color: root.veil-color;
         inner := VerticalLayout {
             // Without an x, Slint centres an element narrower than its parent: the content
             // would sit 4 px right of the CSS padding (half the scrollbar gutter).
@@ -597,7 +646,7 @@ export component ContextMenu {
     property <length> px: max(0px, min(root.at-x, Overlay.window-width - root.w - 8px));
     property <length> py: max(0px, min(root.at-y, Overlay.window-height - root.h - 8px));
     x: root.px;
-    y: root.py + (1 - mount.shown) * -4px;
+    y: Px.snap(root.py + (1 - mount.shown) * -4px, 1phx);
     width: root.w;
     height: root.h;
     opacity: mount.shown;
@@ -657,7 +706,7 @@ export component ContextMenu {
             height: it.separator ? 9px : 30px;
             border-radius: Theme.r-sm;
             background: self.hovered ? Theme.bg-hover : transparent;
-            animate background { duration: Theme.d80; }
+            animate background { duration: self.hovered ? 0ms : Theme.d80; }
             opacity: it.disabled ? 0.42 : 1;
             accessible-role: AccessibleRole.list-item;
             accessible-label: it.label;
@@ -729,7 +778,7 @@ export component Popover {
         exit-duration: Theme.exit-pop;
     }
     x: root.at-x;
-    y: root.at-y + (1 - mount.shown) * -4px;
+    y: Px.snap(root.at-y + (1 - mount.shown) * -4px, 1phx);
     width: root.panel-width;
     height: root.panel-height;
     opacity: mount.shown;
@@ -793,7 +842,7 @@ export component TooltipBox {
     property <length> w: min(320px, label.preferred-width + 22px);
     property <length> h: label.preferred-height + 14px;
     x: clamp(root.anchor-x - root.w / 2, 8px, TipState.window-width - root.w - 8px);
-    y: (root.above ? root.anchor-y - root.h : root.anchor-y) + (1 - mount.shown) * 3px;
+    y: Px.snap((root.above ? root.anchor-y - root.h : root.anchor-y) + (1 - mount.shown) * 3px, 1phx);
     width: root.w;
     height: root.h;
     opacity: mount.shown;
@@ -902,7 +951,7 @@ export component ComboList {
                     height: 12px + max(16px, item-text.preferred-height);
                     border-radius: Theme.r-sm;
                     background: self.on || item-ta.has-hover ? Theme.bg-hover : transparent;
-                    animate background { duration: Theme.dur-fast; }
+                    animate background { duration: item-ta.has-hover ? 0ms : Theme.dur-fast; }
                     HorizontalLayout {
                         padding-left: 8px;
                         padding-right: 8px;

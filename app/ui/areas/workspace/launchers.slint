@@ -1,6 +1,6 @@
 // Launchers.tsx: the "Open in" tiles (Explorer, VS Code, Terminal, GitHub), workspace.css
 // .launchers / .launcher.
-import { Theme, Ease, Mix, Icons, Icon, Specular, Shadow, FocusOutline, FocusState, TipTrigger } from "../../kit/kit.slint";
+import { Theme, Ease, Px, Mix, Icons, Icon, Specular, Shadow, FocusOutline, FocusState, TipTrigger } from "../../kit/kit.slint";
 import { App } from "../../shell/app.slint";
 
 // <button className="launcher" style={{ "--brand": brand }}>
@@ -20,7 +20,8 @@ component Launcher {
     property <bool> hovered: ta.has-hover && root.enabled;
     property <bool> pressed: ta.pressed && root.enabled;
     // transform: translateY(-1px) on hover, translateY(0) scale(.985) while pressed
-    property <length> lift: root.hovered && !root.pressed ? -1px : 0;
+    property <length> lift-to: root.hovered && !root.pressed ? -1px : 0;
+    property <length> lift: Px.snap(root.lift-to, 1phx);
     property <float> scale: root.pressed ? 0.985 : 1;
     animate lift, scale { duration: Theme.motion ? 100ms : 0ms; easing: Ease.out; }
     property <length> icon-box: root.narrow ? 28px : 32px;
@@ -57,7 +58,7 @@ component Launcher {
             border-width: 1px;
             border-color: root.hovered ? Mix.srgb(root.brand, Theme.border-strong, 0.42) : Theme.border;
             background: root.hovered ? Mix.srgb(root.brand, Theme.bg-surface, 0.055) : Theme.bg-surface;
-            animate background, border-color { duration: Theme.dur-fast; easing: Ease.out; }
+            animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
             Specular {
                 width: parent.width;
                 height: parent.height;

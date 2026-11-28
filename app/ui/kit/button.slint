@@ -91,7 +91,7 @@ export component Button {
             border-width: root.grouped || root.ghost ? 0 : 1px;
             border-color: root.border;
             background: root.bg;
-            animate background, border-color { duration: Theme.dur-fast; easing: Ease.out; }
+            animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
             // box-shadow: var(--shadow-xs) (default) / 0 1px 3px, hover 0 3px 10px glow (primary)
             drop-shadow-offset-y: root.flat ? 0 : root.primary && root.hovered ? 3px : 1px;
             drop-shadow-blur: root.flat ? 0 : root.primary ? (root.hovered ? 10px : 3px) : Theme.shadow-xs.a.blur;
@@ -130,7 +130,7 @@ export component Button {
                     source: root.icon;
                     size: root.icon-size;
                     tint: root.ink;
-                    tint-duration: Theme.dur-fast;
+                    tint-duration: root.hovered ? 0ms : Theme.dur-fast;
                 }
             }
             if !root.icon-only && root.text != "": Text {
@@ -141,7 +141,7 @@ export component Button {
                 vertical-alignment: center;
                 horizontal-alignment: center;
                 overflow: elide;
-                animate color { duration: Theme.dur-fast; easing: Ease.out; }
+                animate color { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
             }
         }
 
@@ -244,7 +244,7 @@ export component LinkBack {
     Rectangle {
         border-radius: Theme.r-sm;
         background: root.hovered ? Theme.bg-hover : transparent;
-        animate background { duration: Theme.dur-fast; }
+        animate background { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     row := HorizontalLayout {
         padding-left: 4px;
@@ -264,7 +264,7 @@ export component LinkBack {
             font-weight: Theme.medium;
             color: root.hovered ? Theme.text : Theme.text-secondary;
             vertical-alignment: center;
-            animate color { duration: Theme.dur-fast; }
+            animate color { duration: root.hovered ? 0ms : Theme.dur-fast; }
         }
     }
     FocusOutline {
@@ -311,7 +311,7 @@ export component LinkToggle {
     Rectangle {
         border-radius: Theme.r-sm;
         background: root.hovered ? Theme.accent-soft : transparent;
-        animate background { duration: Theme.dur-fast; }
+        animate background { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     row := HorizontalLayout {
         padding-left: 8px;

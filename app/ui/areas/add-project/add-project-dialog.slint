@@ -230,6 +230,7 @@ export component AddProjectDialog inherits Modal {
     // it. The new tab's autofocus (a 1 ms timer) moves it on afterwards.
     changed tab => {
         esc.focus();
+        body.fade-in();
     }
     property <bool> busy: AddProjectApi.busy;
     // Below the branch field the clone form has 147.5 px to the end of the body's content: the
@@ -282,10 +283,12 @@ export component AddProjectDialog inherits Modal {
             }
             reject
         }
-        ModalBody {
+        body := ModalBody {
             width: parent.width;
             height: parent.height;
             locked: root.busy;
+            // a tab change fades the new tab in (motion-polish)
+            veil-color: Theme.bg-elevated;
 
             // ---------------- From GitHub ----------------
             if root.tab == "github" && App.account-state == AccountState.loading: HorizontalLayout {

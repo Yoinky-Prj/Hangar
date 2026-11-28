@@ -74,9 +74,13 @@ pub struct State {
     pub cache: view::Cache,
     /// What each item of the open context menu does
     menu: Vec<menu::Action>,
+    /// Submodule rows closing (view::reflow): key -> when they go.
+    pub leaving: HashMap<String, Instant>,
 }
 
 pub struct Ws {
+    /// Itself, for timers (the rows that close are dropped later).
+    pub me: Weak<Ws>,
     pub ctx: Weak<Ctx>,
     pub st: RefCell<State>,
     pub rows: Rc<VecModel<ui::ListRow>>,
@@ -657,7 +661,7 @@ pub(crate) fn wrap_anywhere(text: &str, cols: usize) -> String {
 pub fn install(ctx: &Rc<Ctx>) {
     let Some(app) = ctx.app() else { return };
     let api = app.global::<WorkspaceApi>();
-    let ws = Rc::new(Ws { ctx: Rc::downgrade(ctx), st: RefCell::new(State::default()), rows: Rc::new(VecModel::default()) });
+    let ws = Rc::new_cyclic(|me| Ws { me: me.clone(), ctx: Rc::downgrade(ctx), st: RefCell::new(State::default()), rows: Rc::new(VecModel::default()) });
     api.set_rows(ModelRc::from(ws.rows.clone()));
 
     // A workspace opened (or the window left it): start fresh, like the React screen's remount.
@@ -673,6 +677,9 @@ pub fn install(ctx: &Rc<Ctx>) {
     api.on_words(|t| {
         let words: Vec<slint::SharedString> = t.split_whitespace().map(Into::into).collect();
         slint::ModelRc::new(slint::VecModel::from(words))
+    });
+    api.on_longest_word(|t| {
+        t.split_whitespace().max_by_key(|w| w.chars().count()).unwrap_or("").into()
     });
     // Repos change while you work elsewhere: refresh when the window regains focus.
     let w = ws.clone();

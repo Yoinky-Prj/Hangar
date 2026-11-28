@@ -10,10 +10,12 @@
 //!   size W H | close | snap PATH (the window's pixels as a 32-bit BMP)
 //!   snapat MS PATH (a snap MS milliseconds later, while the event loop runs: mid-animation;
 //!     PATH.ms gets the milliseconds that really passed)
+//!   at MS LINE (LINE runs MS milliseconds later, while the event loop runs: a key repeat)
 //!   dump (state, reported in done.txt) | layers (the layers' instances, likewise)
 //! Presses, keys and wheel first go through what src/shell/overlay.rs does before Slint sees
 //! real input (closing layers go, tooltips hide, outside presses close menus and popovers).
-//! Started by src/windows.rs for every window. Nothing here is in release builds.
+//! Started by src/windows.rs for every window. Nothing here is in release builds, unless built
+//! with `--features drive` (measuring).
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -215,6 +217,16 @@ fn run(app: &ui::AppWindow, line: &str) -> Result<(), String> {
                     let at = t0.elapsed().as_millis();
                     let _ = snap(&app, &path);
                     let _ = std::fs::write(format!("{path}.ms"), at.to_string());
+                }
+            });
+        }
+        "at" => {
+            let (ms, line) = rest.split_once(' ').ok_or("at MS LINE")?;
+            let ms: u64 = ms.parse().map_err(|_| "at MS LINE")?;
+            let (weak, line) = (app.as_weak(), line.to_string());
+            slint::Timer::single_shot(Duration::from_millis(ms), move || {
+                if let Some(app) = weak.upgrade() {
+                    let _ = run(&app, &line);
                 }
             });
         }

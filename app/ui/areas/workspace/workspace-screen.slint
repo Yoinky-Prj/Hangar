@@ -43,7 +43,7 @@ component BulkButton {
         opacity: root.enabled ? 1 : 0.45;
         Rectangle {
             background: root.pressed ? Theme.bg-active : root.hovered ? Theme.bg-hover : transparent;
-            animate background { duration: Theme.dur-fast; easing: Ease.out; }
+            animate background { duration: root.hovered ? 0ms : Theme.dur-fast; easing: Ease.out; }
         }
         if root.divider: Rectangle {
             x: 0;
@@ -156,6 +156,7 @@ export component WorkspaceScreen {
         if self.avatar-url != "" {
             WorkspaceApi.load-avatar(self.avatar-url);
         }
+        root.shown-kind = root.kind;
     }
     // @media (max-width: 1140px) / (max-height: 640px)
     property <bool> narrow: root.width <= 1140px;
@@ -178,6 +179,47 @@ export component WorkspaceScreen {
         : root.vk == ViewKind.category ? "No active projects in this category. Add it from a project's detail panel."
         : "No projects here yet.";
     property <bool> empty-add: !root.searching && !(root.vk == ViewKind.section && WorkspaceApi.view.section == Section.archive) && root.vk != ViewKind.category;
+    // motion-polish: the inspector crossfades between the summary and a project or submodule
+    // (both pages are drawn for Theme.fade-in, the old one fading out as the new one fades in,
+    // so no frame is empty). Another project or submodule swaps in place: the panel stays and
+    // only its values change. A view switch doesn't fade: rows replace rows.
+    property <DetailKind> kind: WorkspaceApi.detail;
+    property <DetailKind> shown-kind: DetailKind.summary;
+    property <DetailKind> out-kind;
+    property <bool> crossing;
+    // 0 -> 1 through a crossfade: the incoming page's opacity (the outgoing one's is 1 - xf)
+    property <float> xf: 1;
+    property <duration> xf-now;
+    animate xf { duration: root.xf-now; easing: Ease.out; }
+    changed kind => {
+        if (root.shown-kind == DetailKind.summary) != (root.kind == DetailKind.summary) && Theme.fade-in > 0 {
+            // turning round mid-fade continues from where both pages are
+            let from = root.crossing ? 1 - root.xf : 0;
+            root.out-kind = root.shown-kind;
+            root.crossing = true;
+            root.xf-now = 0ms;
+            root.xf = from;
+            root.xf-now = Theme.fade-in;
+            root.xf = 1;
+            xf-end.stop();
+            xf-end.start();
+        }
+        root.shown-kind = root.kind;
+    }
+    xf-end := Timer {
+        interval: Theme.fade-in + 20ms;
+        running: false;
+        triggered => {
+            self.stop();
+            root.crossing = false;
+        }
+    }
+    pure function page-alpha(page: DetailKind) -> float {
+        if page == root.kind {
+            return root.crossing ? root.xf : 1;
+        }
+        return 1 - root.xf;
+    }
 
     Rectangle {
         background: Theme.bg-app;
@@ -199,6 +241,7 @@ export component WorkspaceScreen {
         counts: WorkspaceApi.counts;
         categories: App.ws.config.categories;
         view: WorkspaceApi.view;
+        view-listed: WorkspaceApi.view-listed;
         account-state: App.account-state;
         account: App.account;
         avatar: WorkspaceApi.avatar;
@@ -238,7 +281,7 @@ export component WorkspaceScreen {
                 padding-right: 16px;
                 spacing: 10px;
                 // .view-bar-title: icon, h1, count; gap 8
-                HorizontalLayout {
+                title-group := HorizontalLayout {
                     spacing: 8px;
                     horizontal-stretch: 0;
                     min-width: 0;
@@ -366,12 +409,13 @@ export component WorkspaceScreen {
                 }
             }
         }
-        ProjectList {
+        list := ProjectList {
             y: view-bar.height;
             width: parent.width;
             height: parent.height - view-bar.height;
             rows: WorkspaceApi.rows;
             selected: WorkspaceApi.selected;
+            selected-listed: WorkspaceApi.selected-listed;
             sort: WorkspaceApi.sort;
             any-cats: WorkspaceApi.any-cats;
             compact: root.pane-compact;
@@ -417,15 +461,24 @@ export component WorkspaceScreen {
             x: 1px;
             width: parent.width - 1px;
             content-height: detail-col.preferred-height;
-            detail-col := VerticalLayout {
+            // The pages share one cell: during a crossfade the old one is drawn over the new. A
+            // grid's column takes its cells' minimum width (a layout of one column doesn't), so each
+            // page sets its own to 0: the panel's width is the page's.
+            detail-col := GridLayout {
                 x: 0;
+                y: 0;
                 width: detail-scroll.inner-width;
+                height: self.preferred-height;
                 padding-top: root.short ? 13px : 18px;
                 padding-left: root.short ? 14px : 16px;
                 padding-right: 10px;
                 padding-bottom: root.short ? 20px : 28px;
-                alignment: start;
-                if WorkspaceApi.detail == DetailKind.project: DetailPanel {
+                if root.kind == DetailKind.project || (root.crossing && root.out-kind == DetailKind.project): DetailPanel {
+                    row: 0;
+                    col: 0;
+                    opacity: root.page-alpha(DetailKind.project);
+                    // never wider than the panel, whatever a page's content asks for
+                    min-width: 0;
                     item: WorkspaceApi.detail-row;
                     view: WorkspaceApi.detail-view;
                     narrow: root.narrow;
@@ -434,7 +487,12 @@ export component WorkspaceScreen {
                         WorkspaceApi.select("");
                     }
                 }
-                if WorkspaceApi.detail == DetailKind.sub: SubmoduleDetail {
+                if root.kind == DetailKind.sub || (root.crossing && root.out-kind == DetailKind.sub): SubmoduleDetail {
+                    row: 0;
+                    col: 0;
+                    opacity: root.page-alpha(DetailKind.sub);
+                    // never wider than the panel, whatever a page's content asks for
+                    min-width: 0;
                     item: WorkspaceApi.detail-row;
                     view: WorkspaceApi.detail-view;
                     narrow: root.narrow;
@@ -443,7 +501,12 @@ export component WorkspaceScreen {
                         WorkspaceApi.select("");
                     }
                 }
-                if WorkspaceApi.detail == DetailKind.summary: Summary {
+                if root.kind == DetailKind.summary || (root.crossing && root.out-kind == DetailKind.summary): Summary {
+                    row: 0;
+                    col: 0;
+                    opacity: root.page-alpha(DetailKind.summary);
+                    // never wider than the panel, whatever a page's content asks for
+                    min-width: 0;
                     ws: App.ws;
                     counts: WorkspaceApi.counts;
                     short-path: WorkspaceApi.ws-short-path;

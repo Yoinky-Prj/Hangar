@@ -62,7 +62,7 @@ app/
     instance.rs             single instance: the lock and the second-launch handoff
     windows.rs              the process's windows ("main", "w1"...), what a second launch opens
     legacy.rs               cleans up after the Tauri version (its WebView2 profile)
-    drive.rs                debug builds: HANGAR_DRIVE, scripted input and snapshots
+    drive.rs                debug builds (or --features drive): HANGAR_DRIVE, scripted input, snapshots
     ui.rs                   the generated Slint code (`ui::AppWindow`, `ui::ProjectEntry`...)
     convert.rs              hangar-core structs -> Slint structs; util.ts helpers
     bridge.rs               worker threads / tokio -> results on the UI thread; events
@@ -151,9 +151,11 @@ that file. `ProjectEntry` carries `title`, `title-owner`, `title-name` and `subt
 precomputed.
 
 Debug-only switches (release builds ignore them): `HANGAR_DRIVE=<folder>` (src/drive.rs:
-clicks, keys, `snap`, per window), `HANGAR_FAKE_GITHUB=1` and `HANGAR_PICK_FOLDER=<path>`
+clicks, keys, `snap` / `snapat`, `at MS LINE`, per window; also in a release build made with
+`--features drive`, for measuring without desktop input), `HANGAR_FAKE_GITHUB=1` and `HANGAR_PICK_FOLDER=<path>`
 (add-project), `HANGAR_SETTINGS=<tab>[,state...]` (settings/preview.rs), `HANGAR_TEST_*`
-(start/testing.rs).
+(start/testing.rs), `HANGAR_FRAMELOG=<file>` (src/framelog.rs: every pointer move and every
+rendered frame with its render time; also in a release build made with `--features framelog`).
 
 ## Backend bridge (`src/bridge.rs`, `src/jobs.rs`)
 
@@ -199,7 +201,25 @@ does. Surfaces, the legacy aliases, borders, ink, accent, status colours (`-soft
 - Motion: `dur-fast` (110 ms), `dur-med` (180 ms) and the literal durations the CSS uses
   (`d80`..`d170`), all 0 with `Theme.reduce-motion` (Windows "Animation effects" off, live),
   plus `Theme.motion`. Easings are in the `Ease` global (`Ease.out` = `--ease-out`,
-  `Ease.spring` = `--ease-spring`; easing properties can't be exposed to Rust).
+  `Ease.spring` = `--ease-spring`; easing properties can't be exposed to Rust). The
+  transitions React didn't have (below) use `slide` (160 ms), `slide-quick` (90), `slide-fade`
+  (90), `fade-in` (140), `screen-fade` (180), `reflow` (160) and `scroll` (180), also 0 with
+  reduce motion; what travels uses `Ease.glide` / `Ease.scroll` (easeOutQuad: full speed from
+  the first frame, then slowing), what appears `Ease.out`.
+- **Hover appears at once and fades out** (`animate background { duration: hovered ? 0ms :
+  Theme.dur-fast; }`), unlike the CSS, which faded both ways: a hover then keeps up with a
+  pointer sweeping across items, and the 2 px gap between list rows doesn't dim both. Do the
+  same for anything new with a hover state.
+- **Long text never sets a minimum width.** In Slint 1.19 a Text's minimum width is its whole
+  width when it doesn't wrap (and clips), its longest word when it word-wraps, one "…" when it
+  elides, and 0 when it char-wraps; in a layout that minimum climbs up to the card, the panel and
+  the window. So text that shows data either elides (`overflow: elide`, where React has
+  `text-overflow: ellipsis`) or wraps with `min-width: 0` (word-wrap then breaks a word that
+  doesn't fit anywhere, as CSS's `overflow-wrap: anywhere` does). A row of one-line pieces in a
+  FlexboxLayout (KvWord) can't break a word: lay the value out as wrapping text when its longest
+  word is wider than the column (`LastCommitValue`, the Upstream row). A GridLayout column takes
+  its cells' minimum width (a one-column VerticalLayout doesn't), so the inspector's pages set
+  `min-width: 0` in their shared cell.
 - `color-mix()` results are precomputed and named after their rule (`btn-hover-border`,
   `accent-solid-border`, `selection`, `segmented-on-bg`, `modal-foot-bg`, `logo-top`, ...).
   `Mix.srgb(a, b, p)` is `color-mix(in srgb, a p, b)` with premultiplied alpha.
@@ -229,7 +249,8 @@ does. Surfaces, the legacy aliases, borders, ink, accent, status colours (`-soft
 | `Kbd`, `KbdHint` | `kbd`, `.kbd-hint` | `text` |
 | `EmptyState` | `.empty` + `.empty-icon` | `icon`, `text`, children (actions) |
 | `PanelCard` | `.panel-card` (start screens) | children, `inset`, `spacing` |
-| `ScrollArea` | the 8 px overlay scrollbar | `content-height`, `scroll-y`, `inner-width`, `gutter-both`, `reveal(top, h)`, `scroll-to(y)` |
+| `ScrollArea` | the 8 px overlay scrollbar | `content-height`, `scroll-y`, `inner-width`, `gutter-both`, `reveal(top, h)`, `scroll-to(y)`, `veil-color` + `fade-in()` |
+| `Glide`, `Veil` | (none: transitions React didn't have) | a gliding selection indicator, `place(key, x, y, w, h)`, `active`, `duration`; a fade-in cover, `fill`, `cover()` |
 | `Toast`, `ToastStack` | `.toast`, `.toasts` | the window has the stack: call `App.toast(kind, text)` |
 | `Modal`, `ModalTabs`, `ModalBody`, `ModalFooter` | common.tsx `Modal`, `Tabs`, `.modal-*` | inherit `Modal` (`title`, `dialog-width`, `tall`, `locked`, `close`, `closing`, `handover`) and put the parts inside; tabs `tabs: [TabItem]`, `value`, `disabled`, `locked`; body `flush`, `locked`, `spacing` |
 | `ContextMenu` | common.tsx `ContextMenu` | `at-x` / `at-y` (window coordinates), `items: [MenuEntry]`, `closing`, `activated(id)`, `closed` |
@@ -257,6 +278,41 @@ or key drops the closing instances first (overlay.rs `before`, so the input land
 and a dialog that opens as another closes takes over its backdrop. A closing instance must not
 act: guard callbacks and `changed` handlers with `!closing`. The tooltip fades out on its own
 (TooltipLayer), and the combo suggestions close at once (they follow typing).
+
+**Transitions** (not in React, which snapped; kit/motion.slint): selections glide, replaced
+content fades in, rows open and close.
+- `Glide` is one indicator under a group of items. The selected item reports where it is
+  (`init` and `changed` on its on-state and geometry call `glide.place(key, ...)`); a new key
+  glides there from wherever the indicator is (quick input retargets, it never queues), the
+  same key snaps (the item moved by itself: a reflow, a resize, compact mode). Geometry that
+  follows the window (widths) is bound live, never animated. Used by the sidebar, the project
+  list (WorkspaceApi `view-listed` / `selected-listed` say when they show), the Settings nav,
+  `ModalTabs`' underline and `Segmented`'s pill.
+  It never moves faster than 4 px/ms (25 px a frame at 165 Hz): a glide travels at most
+  `reach` (duration x 2.17 px/ms: 348 px at 160 ms, 195 px or four list rows at 90 ms). A
+  farther jump crosses over instead (`Theme.slide-fade`): the old spot fades out where it is
+  and the indicator fades in one item short of the new one and glides the last stretch. Each
+  use draws that fading old spot with a copy of the look at `trail-x / -y / -w / -h`, opacity
+  `trail-level` (the looks are small components: `RowOnLook`, `SideOnLook`, `NavOnLook`,
+  `UnderlineLook`, `PillLook`).
+- `Veil` is a rectangle in the background colour over content that was just replaced, clearing
+  from opaque (the look of an opacity fade without a layer). `cover()` does nothing while
+  changes come faster than `Theme.quiet` (250 ms): holding ↓ in the list doesn't flicker the
+  inspector. `ScrollArea` / `ModalBody` have one (`veil-color`, `fade-in()`): Settings' pane and
+  Add project's body (a tab); main.slint has one for the window (a new screen or workspace). Use
+  it only where the whole context changes: it blanks the area for a frame. The inspector instead
+  crossfades between the summary and a project (both pages in one `GridLayout` cell,
+  workspace-screen.slint) and swaps another project in place; a view switch doesn't fade.
+- **Smooth scrolling** (`ScrollArea`): wheel notches and `page` / `scroll-by` / `scroll-home` /
+  `scroll-end` / `reveal` glide to a target (`Theme.scroll`, `Ease.scroll`) and retarget from where
+  the content is; steps under half a notch (touchpads), the dragged thumb and resize clamps follow
+  at once. The project list pages with PageUp / PageDown / Space / Home / End.
+- **Whole pixels**: anything that moves with text in it (an entrance's rise, a row opening, the
+  scroll offset) goes through `Px.snap(v, 1phx)`. The software renderer rounds each element on its
+  own and text adds its own fraction, so at fractional offsets text wobbles against its frame.
+- Submodule rows open and close: src/areas/workspace/view.rs `reflow` marks rows `enter` and
+  keeps closed ones `leaving` for `Theme.reflow`; the row animates its height, clipped.
+- Toasts in the stack open and close their slot with their entrance and exit.
 
 **Icons**: `Icons.<name>` for every lucide icon imported in `src/components` (48), plus
 hand-made glyphs (`hangar-mark`, `github-mark`, `explorer-app`, `terminal-app`, `vscode-app`,
@@ -288,6 +344,16 @@ file, so ask, or put an SVG in your area folder.
   ~110 ms (Tauri 430-560), 1 process, ~14.7 MB private (Tauri 7 processes, ~250 MB). Resize
   frame (release): ~8-12 ms at 1320 x 820, 12-22 ms at 3300 x 1380 (machine under load).
   Details in the shared notes (`phase2-integration.md`).
+- Smooth scrolling (release, 80 projects, real wheel): a fast 20-notch spin kept the display's
+  ~6 ms pace, render median 1.3 ms, worst 2.2 ms.
+- Selection indicators on long jumps (release, `--features framelog,drive`, 6.2 ms frames):
+  24 list rows used to move up to 229 px in one frame and 28 sidebar items 142 px; now the
+  most any indicator moves in a frame is 25 px (a hop at the reach), and a far jump's
+  indicator 4.5 px (list) / 2.3 px (sidebar).
+- Transitions (motion polish), release, `HANGAR_FRAMELOG`, 80 projects, 1306 x 813: every glide
+  and fade kept the display's ~6 ms frame pace (render median 1.5-2.9 ms, worst 6.2 ms, the
+  workspace switch's whole-window fade); idle CPU 0 afterwards; resize drift still 0 / 70; first
+  frame and memory as before. Details in `motion-polish.md` in the shared notes.
 
 ## Known differences from the WebView2 UI
 
@@ -312,8 +378,9 @@ file, so ask, or put an SVG in your area folder.
   a modal takes focus when it opens so Esc reaches it.
 - Wheel scrolling uses Chromium's 100 px a notch with a 120 ms ease, not Chromium's exact
   smooth-scroll curve.
-- Deliberate: dialogs, menus, popovers, tooltips and toasts animate out when they close (see
-  the kit section); React's unmount at once. Add project's History hint keeps the taller
+- Deliberate: dialogs, menus, popovers, tooltips and toasts animate out when they close, and
+  selections glide, replaced content fades in, submodule rows open and close, hover appears
+  at once (see the kit section); React unmounts and snaps. Add project's History hint keeps the taller
   wording's height (React's dialog jumped by a line when the option changed).
 
 ## Windows, second launch and packaging hooks
@@ -331,7 +398,7 @@ file, so ask, or put an SVG in your area folder.
 - `assets/hangar.rc` is a template: build.rs fills in the icon path and the Cargo version
   (VERSIONINFO with the Tauri exe's fields), so `packaging/build-release.ps1` can check it.
 - Release profile: fat LTO, codegen-units 1, strip, panic abort, software renderer only:
-  23.2 MB. Thin LTO was 1.1 MB bigger, the OpenGL renderer 0.8 MB, the gallery 1.8 MB;
+  23.5 MB (23.2 before the transitions). Thin LTO was 1.1 MB bigger, the OpenGL renderer 0.8 MB, the gallery 1.8 MB;
   opt-level "s" for the generated UI code would save ~4 MB more but makes a resize frame
   20-40 % slower, so it isn't used. Tauri's exe is 8.2 MB (the UI is a 375 KB JS bundle run
   by the separately installed WebView2).

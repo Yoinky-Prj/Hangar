@@ -1,6 +1,6 @@
 // SettingsDialog.tsx: a 780 px tall, flush modal with a section nav on the left
 // (.settings-nav) and the tab's pane on the right (.settings-pane).
-import { Theme, Icons, Icon, Pill, Modal, ModalBody, ScrollArea, Heading, Hint, Button, FocusState, FocusOutline, TipTrigger, Overlay } from "../../kit/kit.slint";
+import { Theme, Ease, Icons, Icon, Pill, Modal, ModalBody, ScrollArea, Heading, Hint, Button, FocusState, FocusOutline, TipTrigger, Overlay, Glide } from "../../kit/kit.slint";
 import { App } from "../../shell/app.slint";
 import { AccountState, ProjectEntry, WorkspaceView } from "../../api/types.slint";
 import { AboutTab } from "../start/about.slint";
@@ -11,13 +11,35 @@ import { EnvironmentTab } from "environment-tab.slint";
 import { WorkspaceTab } from "workspace-tab.slint";
 import { ColorPicker } from "color-picker.slint";
 
+// .settings-nav button.on: selected tint, border and the 3 px ::before bar (left 3, top 7,
+// bottom 7 inside the border). Drawn by the nav's gliding indicator.
+component NavOnLook inherits Rectangle {
+    Rectangle {
+        border-radius: Theme.r-md;
+        border-width: 1px;
+        border-color: Theme.selected-border;
+        background: Theme.bg-selected;
+    }
+    Rectangle {
+        x: 4px;
+        y: 8px;
+        width: 3px;
+        height: parent.height - 16px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+}
+
 // One .settings-nav button (role="tab"): 34 px, icon 15 px, 13px / 500 label; hover tints
-// it, .on is the selected tint and border with a 3 px accent bar. Children sit at the right
-// end (margin-left: auto): the badge, dot or pill.
+// it, .on is the selected tint and border with a 3 px accent bar (the nav's gliding indicator,
+// kit Glide: the item reports where it is with `placed`). Children sit at the right end
+// (margin-left: auto): the badge, dot or pill.
 component NavItem {
     in property <string> id;
     in property <string> label;
     in property <image> icon;
+    // While on: its id, y in the nav column and height.
+    callback placed(string, length, length);
     property <bool> on: SettingsApi.tab == root.id;
     property <bool> hovered: ta.has-hover;
     height: 34px;
@@ -27,21 +49,26 @@ component NavItem {
     accessible-action-default => {
         SettingsApi.tab = root.id;
     }
+    function report() {
+        if root.on {
+            root.placed(root.id, root.y, root.height);
+        }
+    }
+    init => {
+        root.report();
+    }
+    changed on => {
+        root.report();
+    }
+    changed y => {
+        root.report();
+    }
+    // hover, at once and fading out (the on tint, border and bar are the indicator, under the
+    // items)
     Rectangle {
         border-radius: Theme.r-md;
-        border-width: 1px;
-        border-color: root.on ? Theme.selected-border : transparent;
-        background: root.on ? Theme.bg-selected : root.hovered ? Theme.bg-hover : transparent;
-        animate background, border-color { duration: Theme.dur-fast; }
-    }
-    // .on::before: left 3, top 7, bottom 7 inside the 1 px border
-    if root.on: Rectangle {
-        x: 4px;
-        y: 8px;
-        width: 3px;
-        height: root.height - 16px;
-        border-radius: 1.5px;
-        background: Theme.accent;
+        background: !root.on && root.hovered ? Theme.bg-hover : transparent;
+        animate background { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     HorizontalLayout {
         // padding 0 10px 0 13px inside the 1 px border
@@ -54,6 +81,7 @@ component NavItem {
                 source: root.icon;
                 size: 15px;
                 tint: root.on ? Theme.accent : Theme.text-muted;
+                tint-duration: Theme.dur-fast;
             }
         }
         Text {
@@ -62,7 +90,7 @@ component NavItem {
             font-weight: root.on ? 600 : Theme.medium;
             color: root.on || root.hovered ? Theme.text : Theme.text-secondary;
             vertical-alignment: center;
-            animate color { duration: Theme.dur-fast; }
+            animate color { duration: root.hovered ? 0ms : Theme.dur-fast; }
         }
         Rectangle {
             horizontal-stretch: 1;
@@ -189,6 +217,7 @@ export component SettingsDialog inherits Modal {
         // own autofocus moves it on afterwards.
         root.focus-dialog();
         SettingsApi.tab-changed();
+        pane.fade-in();
     }
     ModalBody {
         flush: true;
@@ -202,7 +231,22 @@ export component SettingsDialog inherits Modal {
                     width: 1px;
                     background: Theme.border;
                 }
-                VerticalLayout {
+                // .settings-nav button.on, gliding (motion-polish; the old spot of a far jump
+                // fades out below)
+                nav-glide := Glide {
+                    x: 8px;
+                    width: 186px - 8px - 9px;
+                    NavOnLook { }
+                }
+                if nav-glide.trail-level > 0: Rectangle {
+                    x: 8px;
+                    y: nav-glide.trail-y;
+                    width: 186px - 8px - 9px;
+                    height: nav-glide.trail-h;
+                    opacity: nav-glide.trail-level;
+                    NavOnLook { }
+                }
+                nav-col := VerticalLayout {
                     padding-top: 12px;
                     padding-bottom: 12px;
                     padding-left: 8px;
@@ -212,6 +256,9 @@ export component SettingsDialog inherits Modal {
                     accessible-role: AccessibleRole.tab-list;
                     accessible-label: "Settings sections";
                     NavItem {
+                        placed(k, y, h) => {
+                            nav-glide.place(k, 0, nav-col.y + y, 0, h);
+                        }
                         id: "github";
                         label: "GitHub";
                         icon: Icons.key-round;
@@ -220,6 +267,9 @@ export component SettingsDialog inherits Modal {
                         }
                     }
                     NavItem {
+                        placed(k, y, h) => {
+                            nav-glide.place(k, 0, nav-col.y + y, 0, h);
+                        }
                         id: "categories";
                         label: "Categories";
                         icon: Icons.tag;
@@ -228,11 +278,17 @@ export component SettingsDialog inherits Modal {
                         }
                     }
                     NavItem {
+                        placed(k, y, h) => {
+                            nav-glide.place(k, 0, nav-col.y + y, 0, h);
+                        }
                         id: "environment";
                         label: "Environment";
                         icon: Icons.wrench;
                     }
                     NavItem {
+                        placed(k, y, h) => {
+                            nav-glide.place(k, 0, nav-col.y + y, 0, h);
+                        }
                         id: "workspace";
                         label: "Workspace";
                         icon: Icons.warehouse;
@@ -249,6 +305,9 @@ export component SettingsDialog inherits Modal {
                         }
                     }
                     NavItem {
+                        placed(k, y, h) => {
+                            nav-glide.place(k, 0, nav-col.y + y, 0, h);
+                        }
                         id: "about";
                         label: "About";
                         icon: Icons.info;
@@ -263,6 +322,7 @@ export component SettingsDialog inherits Modal {
             pane := ScrollArea {
                 horizontal-stretch: 1;
                 content-height: pane-col.preferred-height;
+                veil-color: Theme.bg-elevated;
                 pane-col := VerticalLayout {
                     x: 0;
                     width: pane.inner-width;

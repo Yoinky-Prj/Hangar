@@ -68,6 +68,12 @@ export struct ListRow {
     sub-head: string,
     // Actions.busyOf(path): "" | "fetch" | "pull" | "history"
     busy: string,
+    // Submodule rows open and close (motion-polish; React snapped): `enter` when the row is new
+    // under a parent that was already listed (expanded, or its submodules just loaded),
+    // `leaving` while it closes (Rust keeps it for Theme.reflow, then drops it; the arrow keys
+    // and the selection skip it).
+    enter: bool,
+    leaving: bool,
 }
 
 // Sidebar counts (React counts them from `projects`).
@@ -145,6 +151,11 @@ export global WorkspaceApi {
     in-out property <string> search-q;
     in-out property <Sort> sort: Sort.name;
     in-out property <string> selected;
+    // The view has an item in the sidebar (not a deleted category, not "Not managed yet" with
+    // nothing left in it), and the selected key is a row of the list: where the gliding
+    // indicators (kit Glide) show.
+    in-out property <bool> view-listed: true;
+    in-out property <bool> selected-listed;
     in-out property <bool> loading;
     in-out property <ViewCounts> counts;
     // `shown`, flattened with expanded submodules
@@ -195,6 +206,9 @@ export global WorkspaceApi {
 
     // A commit summary split into words, to wrap at spaces on CSS's line boxes.
     pure callback words(string) -> [string];
+    // Its longest word (by characters): measured against the value column, it says whether a
+    // word has to break anywhere (the word-by-word layout can't).
+    pure callback longest-word(string) -> string;
     // Monospaced text broken into lines of `cols` characters as CSS's overflow-wrap: anywhere
     // does: after the line's last hyphen, else at the limit.
     pure callback wrap-anywhere(string, int) -> string;

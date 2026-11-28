@@ -1,0 +1,186 @@
+// Transitions where React snapped (motion-polish; not in the CSS): a selection indicator that
+// glides between items, and a veil that fades changed content in. Durations are Theme.slide /
+// slide-quick / slide-fade / fade-in / screen-fade (0 with reduce-motion); curves Ease.glide for
+// the indicator, Ease.out for the veil.
+//
+// Both only ever animate what the user's own action changed. Geometry that follows the window
+// (widths, compact modes, wrapped text) is bound live and never animated: the indicator snaps
+// when its item moves by itself, and the veil is started by an event, never by a layout change.
+import { Theme, Ease, Px } from "../theme.slint";
+
+// A selection indicator: draw it under the items (an earlier sibling), with its look as
+// children; the items then draw no "on" background of their own.
+//
+// The selected item says where it is: `glide.place(key, x, y, width, height)` from its `init`
+// and from `changed` handlers on its on-state and its geometry. A new key glides there, from
+// wherever the indicator is now (quick input retargets, it never queues); the same key snaps
+// (the item moved by itself: a reflow, a window resize, compact mode), or, mid-glide, still
+// arrives when the glide ends. Bind `x` / `width` yourself when they follow the container, so
+// they never animate at all.
+// `active: false` (no item is on) hides it, at once (a selection is a click: it shows and goes
+// with the click, and a row that vanished leaves no ghost); the next place() doesn't glide.
+//
+// Speed (round 3): Ease.glide is at full speed in the first frame and slows down (Ease.out started
+// slowly and then leapt, 100+ px a frame on a long jump). Its first frames run at 1.84 x the
+// average speed, and nothing moves faster than 4 px/ms (25 px a frame at 165 Hz), so a glide
+// travels at most `reach` = duration x 2.17 px/ms (160 ms: 348 px, ten sidebar items or any tab
+// strip; the list's 90 ms: 195 px, four rows). A farther jump doesn't cross the gap: the old spot fades out where it is, and
+// the indicator fades in one item short of the new one (on the side it comes from) and glides
+// the last stretch in; both fades take Theme.slide-fade, so together they stay one indicator's
+// worth of colour. Draw the fading old spot with a copy of the look:
+//
+//   glide := Glide { ...; RowLook {} }
+//   if glide.trail-level > 0: Rectangle {
+//       x: glide.trail-x;  y: glide.trail-y;  width: glide.trail-w;  height: glide.trail-h;
+//       opacity: glide.trail-level;
+//       RowLook {}
+//   }
+//
+// (bind x / width there like the indicator's when they follow the container).
+export component Glide {
+    in property <bool> active: true;
+    in property <duration> duration: Theme.slide;
+    in property <length> reach: root.duration / 1ms * 2.17px;
+    // The key of the item it's on ("" = none yet, or hidden).
+    out property <string> at;
+    // A far jump's old spot, fading out (the copy of the look; hidden at 0).
+    out property <length> trail-x;
+    out property <length> trail-y;
+    out property <length> trail-w;
+    out property <length> trail-h;
+    out property <float> trail-level: 0;
+    // the target (not animated) and the drawn geometry (animated)
+    property <length> tx;
+    property <length> ty;
+    property <length> tw;
+    property <length> th;
+    property <length> gx;
+    property <length> gy;
+    property <length> gw;
+    property <length> gh;
+    // how strong it is drawn (a far jump fades it in)
+    property <float> level: 1;
+    // The duration of the assignment being made (read when it's made): a glide or a snap; and
+    // the fades'.
+    property <duration> now;
+    property <duration> fade-now;
+    property <duration> trail-now;
+    // when the running glide ends (animation-tick time)
+    property <duration> until;
+    animate gx, gy, gw, gh { duration: root.now; easing: Ease.glide; }
+    animate level { duration: root.fade-now; easing: Ease.glide; }
+    animate trail-level { duration: root.trail-now; easing: Ease.glide; }
+    // (on whole pixels while it moves: the look's parts round together)
+    x: Px.snap(root.gx, 1phx);
+    y: Px.snap(root.gy, 1phx);
+    width: Px.snap(root.gw, 1phx);
+    height: Px.snap(root.gh, 1phx);
+
+    changed active => {
+        if !self.active {
+            root.at = "";
+            root.trail-now = 0ms;
+            root.trail-level = 0;
+        }
+    }
+
+    public function place(key: string, x: length, y: length, w: length, h: length) {
+        if !root.active {
+            return;
+        }
+        if key == root.at && x == root.tx && y == root.ty && w == root.tw && h == root.th {
+            return;
+        }
+        let glide = root.at != "" && root.at != key && root.duration > 0;
+        // where it's drawn now (mid-glide too)
+        let cx = root.gx;
+        let cy = root.gy;
+        let along-y = abs(y - cy) >= abs(x - cx);
+        if glide && max(abs(x - cx), abs(y - cy)) > root.reach {
+            // the old spot stays and fades out, from as strong as it is now
+            root.trail-now = 0ms;
+            root.trail-x = cx;
+            root.trail-y = cy;
+            root.trail-w = root.gw;
+            root.trail-h = root.gh;
+            root.trail-level = root.level;
+            root.trail-now = Theme.slide-fade;
+            root.trail-level = 0;
+            // the indicator starts one item short of the new one, clear, and fades in
+            root.now = 0ms;
+            root.gx = along-y ? x : (x > cx ? x - w : x + w);
+            root.gy = along-y ? (y > cy ? y - h : y + h) : y;
+            root.gw = w;
+            root.gh = h;
+            root.fade-now = 0ms;
+            root.level = 0;
+            root.fade-now = Theme.slide-fade;
+            root.level = 1;
+        }
+        if glide {
+            root.until = animation-tick() + root.duration;
+            root.now = root.duration;
+        } else if key == root.at && root.until > animation-tick() {
+            // the same item moved by itself mid-glide: still arrive when the glide ends
+            root.now = root.until - animation-tick();
+        } else {
+            root.now = 0ms;
+        }
+        root.at = key;
+        root.tx = x;
+        root.ty = y;
+        root.tw = w;
+        root.th = h;
+        root.gx = x;
+        root.gy = y;
+        root.gw = w;
+        root.gh = h;
+    }
+
+    // (on a wrapper, not the root: Slint inlines a component at every use when its root binds
+    // visible or opacity)
+    Rectangle {
+        visible: root.active && root.at != "";
+        opacity: root.level;
+        @children
+    }
+}
+
+// Laid over content that just changed, in the colour behind it: it starts opaque and clears,
+// so the new content fades in (the same picture as fading the content's opacity, without an
+// opacity layer over a large area). It takes no input.
+//
+// `cover()` starts it. Changes that come closer together than Theme.quiet don't start it again
+// (holding ↓ in the list, clicking quickly down the sidebar): the content just follows.
+export component Veil inherits Rectangle {
+    // the (opaque) colour behind the content
+    in property <color> fill;
+    in property <duration> duration: Theme.fade-in;
+    property <float> level: 0;
+    property <duration> now;
+    animate level { duration: root.now; easing: Ease.out; }
+    background: root.level > 0 ? root.fill.with-alpha(root.level) : transparent;
+
+    public function cover() {
+        if quiet.running {
+            quiet.restart();
+            return;
+        }
+        quiet.start();
+        if root.duration <= 0 {
+            return;
+        }
+        root.now = 0ms;
+        root.level = 1;
+        root.now = root.duration;
+        root.level = 0;
+    }
+
+    quiet := Timer {
+        interval: Theme.quiet;
+        running: false;
+        triggered => {
+            self.stop();
+        }
+    }
+}

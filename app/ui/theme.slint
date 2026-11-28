@@ -159,7 +159,10 @@ export global Theme {
     out property <float> half-leading-140: 0.03;
 
     // ---- motion ----
-    // `animate x { duration: Theme.dur-fast; easing: Ease.out; }`. With reduce-motion,
+    // `animate x { duration: Theme.dur-fast; easing: Ease.out; }`. Hover states appear at once
+    // and fade out (`duration: hovered ? 0ms : Theme.dur-fast`; motion-polish, CSS faded both
+    // ways): they follow a pointer that sweeps across items, and crossing the gap between two
+    // list rows doesn't dim both. With reduce-motion,
     // every duration is 0 and the endless animations (spinners, indeterminate progress) stop,
     // as `animation-duration: 0.01ms; animation-iteration-count: 1` does in tokens.css.
     out property <duration> dur-fast: reduce-motion ? 0ms : 110ms;
@@ -181,6 +184,32 @@ export global Theme {
     out property <duration> exit-toast: reduce-motion ? 0ms : 120ms;
     out property <duration> exit-pop: reduce-motion ? 0ms : 100ms;
     out property <duration> exit-tip: reduce-motion ? 0ms : 80ms;
+    // Transitions where the CSS snapped (not in React; motion-polish): one motion language, on
+    // Ease.out for what appears, Ease.glide for what travels, Ease.exit for what leaves. 0 with
+    // reduce-motion.
+    // A selection indicator gliding to another item (kit Glide, Ease.glide: sidebar, Settings
+    // nav, tab underline, segmented pill). It travels at most 348 px in this time (no faster
+    // than 4 px/ms); farther, it crosses over with slide-fade.
+    out property <duration> slide: reduce-motion ? 0ms : 160ms;
+    // Keyboard cursors that ↑/↓ repeat (the project list; at most 195 px, four rows). Held ↓
+    // restarts it every 33 ms: at 90 ms it trails the selection by about a row and moves at an
+    // even 8-10 px a frame (Ease.out at 120 ms trailed as far but moved in 3-15 px jerks).
+    out property <duration> slide-quick: reduce-motion ? 0ms : 90ms;
+    // A far jump of an indicator: its old spot fades out while it fades in near the new item.
+    out property <duration> slide-fade: reduce-motion ? 0ms : 90ms;
+    // Content that changed in place appears from its background (kit Veil: the inspector,
+    // dialog panes, the list on a view switch).
+    out property <duration> fade-in: reduce-motion ? 0ms : 140ms;
+    // The whole window between screens (start <-> workspace, switching workspace).
+    out property <duration> screen-fade: reduce-motion ? 0ms : 180ms;
+    // Rows that open or close and push their neighbours (submodule rows, the toast stack).
+    out property <duration> reflow: reduce-motion ? 0ms : 160ms;
+    // Wheel and keyboard scrolling glide to their target, as in a browser (kit ScrollArea,
+    // Ease.scroll); precision-touchpad steps and the dragged thumb follow at once.
+    out property <duration> scroll: reduce-motion ? 0ms : 180ms;
+    // Not an animation: content that changes again within this time doesn't fade again
+    // (holding ↓ in the list, clicking quickly down the sidebar).
+    out property <duration> quiet: 250ms;
 
     // ---- values the CSS computes with color-mix() ----
     // .btn:hover border: color-mix(in srgb, var(--text) 24%, transparent)
@@ -194,6 +223,9 @@ export global Theme {
     out property <color> accent-solid-glow-hover: accent-solid.with-alpha(0.38);
     // ::selection: color-mix(in srgb, var(--accent) 30%, transparent)
     out property <color> selection: accent.with-alpha(0.3);
+    // Laid over bg-selected, gives bg-selected-hover (same colour: a = (a2 - a1) / (1 - a1)):
+    // a hovered selected list row over the list's gliding highlight (motion-polish).
+    out property <color> bg-selected-hover-over: dark ? rgba(96, 165, 250, 0.058) : rgba(37, 99, 235, 0.044);
     // button.pill-link:hover: color-mix(in srgb, var(--accent) 18%, transparent)
     out property <color> pill-link-hover: accent.with-alpha(0.18);
     // .segmented button.on (the dark theme overrides both)
@@ -219,9 +251,27 @@ export global Ease {
     out property <easing> spring: cubic-bezier(0.16, 1, 0.3, 1);
     // Closing animations: accelerate away, no overshoot (Material's standard accelerate).
     out property <easing> exit: cubic-bezier(0.4, 0, 1, 1);
+    // Scrolling (Theme.scroll): a gentle ease-out (easeOutQuad), so a notch reads as motion rather
+    // than a jump; Ease.out puts half the distance into the first fifth of the time.
+    out property <easing> scroll: cubic-bezier(0.25, 0.46, 0.45, 0.94);
+    // What travels (kit Glide, the selection indicators): the same curve, at full speed from the
+    // first frame (1.84 x its average) and slowing down. Ease.out starts at rest and then leaps:
+    // on a long jump its middle frames moved 100+ px each.
+    out property <easing> glide: cubic-bezier(0.25, 0.46, 0.45, 0.94);
     // CSS `ease-in-out` (progress-slide) and `ease-out` keywords
     out property <easing> css-ease-in-out: cubic-bezier(0.42, 0, 0.58, 1);
     out property <easing> css-ease: cubic-bezier(0.25, 0.1, 0.25, 1);
+}
+
+// Whole physical pixels for anything that moves with text in it (an entrance's rise, a row
+// opening, the scroll offset). The software renderer rounds each element's position on its own,
+// and text adds its own fractional offset, so at a fractional offset the text and its frame
+// round at different moments and wobble against each other by a pixel as they move.
+// Call it with the element's physical pixel: `Px.snap(v, 1phx)` (a global has no scale factor).
+export global Px {
+    public pure function snap(v: length, phx: length) -> length {
+        return round(v / phx) * phx;
+    }
 }
 
 // CSS color-mix(in srgb, a p%, b): premultiplied-alpha interpolation, needed when b (or a)

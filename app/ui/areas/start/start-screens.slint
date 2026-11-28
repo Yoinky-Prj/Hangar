@@ -425,14 +425,14 @@ component RecentRow {
         radius: Theme.r-lg;
         fill: Theme.bg-elevated;
         opacity: root.hovered ? 1 : 0;
-        animate opacity { duration: Theme.dur-fast; }
+        animate opacity { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     Rectangle {
         border-radius: Theme.r-lg;
         border-width: 1px;
         border-color: root.hovered ? Theme.border-strong : Theme.border;
         background: root.hovered ? Theme.bg-hover : Theme.bg-surface;
-        animate background, border-color { duration: Theme.dur-fast; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     fs := FocusScope {
         key-pressed(e) => {
@@ -535,7 +535,7 @@ component RecentRow {
                         source: Icons.chevron-right;
                         size: 16px;
                         tint: root.hovered ? Theme.text : Theme.text-muted;
-                        tint-duration: Theme.dur-fast;
+                        tint-duration: root.hovered ? 0ms : Theme.dur-fast;
                     }
                 }
             }

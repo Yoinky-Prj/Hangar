@@ -80,7 +80,7 @@ pub fn open(label: &str, intent: Intent) -> Result<(), slint::PlatformError> {
 
     let ctx = crate::shell::install(&app, p.bridge.clone(), p.windows.clone(), label);
     crate::areas::install(&ctx);
-    #[cfg(debug_assertions)]
+    #[cfg(any(debug_assertions, feature = "drive"))]
     crate::drive::install(&ctx);
     crate::shell::boot(&ctx);
     app.show()?;

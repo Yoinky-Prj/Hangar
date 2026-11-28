@@ -22,10 +22,12 @@ mod areas;
 mod bridge;
 #[allow(dead_code)]
 mod convert;
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "drive"))]
 mod drive;
 #[cfg(windows)]
 mod frame;
+#[cfg(any(debug_assertions, feature = "framelog"))]
+mod framelog;
 #[cfg(hangar_gallery)]
 mod gallery;
 mod instance;

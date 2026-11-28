@@ -69,6 +69,8 @@ global Labels {
 
 // <h2>: Segoe UI Variable Display 17px / 650, -0.02em, line-height 1.25, wraps.
 component Title inherits Text {
+    // word-break: break-word: a long name breaks where it must, and is never a minimum width
+    min-width: 0;
     font-family: Theme.font-display;
     font-size: 17px;
     font-weight: 650;
@@ -129,7 +131,7 @@ component TitleInput {
         border-width: 1px;
         border-color: input.has-focus ? Theme.accent : ta.has-hover ? Theme.input-hover-border : Theme.border-strong;
         background: Theme.bg-surface;
-        animate border-color { duration: Theme.dur-fast; easing: Ease.out; }
+        animate border-color { duration: ta.has-hover ? 0ms : Theme.dur-fast; easing: Ease.out; }
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.text;
@@ -369,6 +371,10 @@ component LastCommitValue inherits VerticalLayout {
     // the value column's width (as RemoteLine's)
     in property <length> avail;
     property <bool> fits: whole.preferred-width <= root.avail;
+    // A word wider than the column (a branch in a merge subject): CSS breaks it anywhere
+    // (overflow-wrap: anywhere), which the word-by-word layout can't, so then the value is
+    // wrapping text, the summary and the faint rest under it. Never a minimum width.
+    property <bool> overlong: longest.preferred-width > root.avail;
     horizontal-stretch: 1;
     Rectangle {
         height: 0;
@@ -381,8 +387,15 @@ component LastCommitValue inherits VerticalLayout {
             text: root.summary + " " + root.rest;
             font-size: 12.5px;
         }
+        longest := Text {
+            width: 0;
+            height: 0;
+            visible: false;
+            text: WorkspaceApi.longest-word(root.summary + " " + root.rest);
+            font-size: 12.5px;
+        }
     }
-    if root.fits: HorizontalLayout {
+    if root.fits && !root.overlong: HorizontalLayout {
         spacing: 3.4px;
         alignment: start;
         KvWord {
@@ -393,7 +406,16 @@ component LastCommitValue inherits VerticalLayout {
             color: Theme.text-muted;
         }
     }
-    if !root.fits: FlexboxLayout {
+    if root.overlong: KvText {
+        text: root.summary;
+        wrap: TextWrap.word-wrap;
+    }
+    if root.overlong: KvText {
+        text: root.rest;
+        color: Theme.text-muted;
+        wrap: TextWrap.word-wrap;
+    }
+    if !root.fits && !root.overlong: FlexboxLayout {
         spacing-horizontal: 2.9px;
         for w in WorkspaceApi.words(root.summary): KvWord {
             text: w;
@@ -415,6 +437,22 @@ component GitInfo {
     property <int> n: root.status.staged + root.status.modified + root.status.untracked + root.status.conflicted;
     property <string> plus: root.status.unpushed-capped ? "+" : "";
     property <string> ab: "↑" + max(0, root.status.ahead) + " ↓" + max(0, root.status.behind);
+    // the value column: the panel (364 / 300) less its paddings, the card and the key
+    property <length> avail: (root.narrow ? 300px : 364px) - 153px;
+    // the upstream is wider than the column (it then wraps anywhere, as CSS's .kv .v)
+    property <bool> up-long: up-w.preferred-width > root.avail;
+    Rectangle {
+        width: 0;
+        height: 0;
+        up-w := Text {
+            width: 0;
+            height: 0;
+            visible: false;
+            text: root.status.upstream;
+            font-family: Theme.mono;
+            font-size: 12px;
+        }
+    }
     VerticalLayout {
         alignment: start;
         if !root.is-git: HintLine {
@@ -529,7 +567,20 @@ component GitInfo {
                         KvKeyCell {
                             text: "Upstream";
                         }
-                        FlexboxLayout {
+                        // (a branch wider than the column: as LastCommitValue)
+                        if root.up-long: KvValueCell {
+                            mono: true;
+                            KvText {
+                                text: root.status.upstream;
+                                font-family: Theme.mono;
+                                font-size: 12px;
+                            }
+                            KvWord {
+                                text: "· " + root.ab;
+                                color: Theme.text-muted;
+                            }
+                        }
+                        if !root.up-long: FlexboxLayout {
                             horizontal-stretch: 1;
                             min-height: 19.4px;
                             spacing-horizontal: 3.5px;
@@ -593,7 +644,7 @@ component GitInfo {
                         // the summary, then "· author · when" (faint) continuing on its line,
                         // on CSS's 18.125 px lines (StyledText can't take a line height)
                         LastCommitValue {
-                            avail: (root.narrow ? 300px : 364px) - 153px;
+                            avail: root.avail;
                             summary: root.status.last-commit.summary;
                             rest: "· " + root.status.last-commit.author + " · " + root.commit-ago;
                         }
@@ -613,7 +664,7 @@ component GitInfo {
                         KvValueCell {
                             mono: true;
                             for r in root.status.remotes: RemoteLine {
-                                avail: (root.narrow ? 300px : 364px) - 153px;
+                                avail: root.avail;
                                 name: r.name;
                                 url: r.url;
                             }
@@ -771,7 +822,7 @@ component SubButton {
         border-width: 1px;
         border-color: root.hovered ? Theme.border-strong : Theme.border;
         background: root.hovered ? Theme.bg-hover : Theme.bg-surface;
-        animate background, border-color { duration: Theme.dur-fast; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     HorizontalLayout {
         padding-left: 11px;
@@ -921,6 +972,7 @@ export component DetailPanel {
                     padding-top: 2px;
                     Text {
                         text: root.p.subtitle;
+                        min-width: 0;
                         font-size: 12px;
                         color: Theme.text-secondary;
                         wrap: word-wrap;
@@ -1336,7 +1388,7 @@ component Stat {
             border-width: 1px;
             border-color: root.hovered ? Theme.border-strong : Theme.border;
             background: Theme.bg-surface;
-            animate border-color { duration: Theme.dur-fast; }
+            animate border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
         }
         // ::before: left 5, top 10, bottom 10, 3 px
         Rectangle {
@@ -1404,7 +1456,7 @@ component AttentionButton {
         border-width: 1px;
         border-color: root.hovered ? Theme.border-strong : Theme.border;
         background: root.hovered ? Theme.bg-hover : Theme.bg-surface;
-        animate background, border-color { duration: Theme.dur-fast; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
         HorizontalLayout {
             padding-left: 11px;
             padding-right: 11px;

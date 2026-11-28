@@ -102,6 +102,7 @@ export component HintBlock {
             font-size: 12px;
             color: root.color;
             wrap: word-wrap;
+            min-width: 0; // a long word breaks anywhere: never the container's minimum width
             line-height-factor: Theme.lh-150;
         }
     }
@@ -124,6 +125,7 @@ export component SwapHint {
             font-size: 12px;
             color: root.color;
             wrap: word-wrap;
+            min-width: 0; // a long word breaks anywhere: never the container's minimum width
             vertical-alignment: top;
             line-height-factor: Theme.lh-150;
         }
@@ -134,6 +136,7 @@ export component SwapHint {
             text: root.other;
             font-size: 12px;
             wrap: word-wrap;
+            min-width: 0; // a long word breaks anywhere: never the container's minimum width
             line-height-factor: Theme.lh-150;
         }
     }
@@ -248,6 +251,7 @@ export component MonoBlock {
             font-size: 12px;
             color: root.color;
             wrap: word-wrap;
+            min-width: 0; // a long word breaks anywhere: never the container's minimum width
             line-height-factor: 12px * 1.45 / max(1px, probe.preferred-height);
         }
     }
@@ -361,7 +365,7 @@ export component OwnerChip {
         border-width: 1px;
         border-color: root.on ? Theme.accent-border : Theme.border;
         background: root.on ? Theme.accent-soft : root.hovered ? Theme.bg-hover : Theme.bg-surface;
-        animate background, border-color { duration: Theme.dur-fast; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     label := Text {
         text: root.text;
@@ -370,7 +374,7 @@ export component OwnerChip {
         color: root.on ? Theme.accent : root.hovered ? Theme.text : Theme.text-secondary;
         horizontal-alignment: center;
         vertical-alignment: center;
-        animate color { duration: Theme.dur-fast; }
+        animate color { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     FocusOutline {
         width: root.width;
@@ -424,7 +428,7 @@ export component RepoItem {
         // :hover:not(.disabled) outranks .on
         border-color: root.hovered ? Theme.border-strong : root.item.on ? Theme.selected-border : transparent;
         background: root.hovered ? Theme.bg-hover : root.item.on ? Theme.bg-selected : root.disabled ? transparent : Theme.bg-surface;
-        animate background, border-color { duration: Theme.dur-fast; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     col := VerticalLayout {
         x: 0;
@@ -553,6 +557,7 @@ export component ListEmpty {
                 color: Theme.text-secondary;
                 horizontal-alignment: center;
                 wrap: word-wrap;
+                min-width: 0; // a long word breaks anywhere: never the container's minimum width
                 line-height-factor: Theme.lh-145;
             }
         }

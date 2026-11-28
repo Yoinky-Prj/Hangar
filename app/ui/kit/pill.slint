@@ -151,7 +151,7 @@ export component PillLink {
         border-width: 1px;
         border-color: root.hovered ? Theme.accent : Theme.accent-border;
         background: root.hovered ? Theme.pill-link-hover : Theme.accent-soft;
-        animate background, border-color { duration: Theme.dur-fast; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
     row := HorizontalLayout {
         padding-left: 8px; // 7 px + the 1 px border
@@ -298,7 +298,7 @@ export component CategoryToggle {
         border-width: 1px;
         border-color: root.on ? Mix.srgb(root.color, Theme.border, 0.38) : root.hovered ? Theme.border-strong : Theme.border;
         background: root.on ? root.color.mix(Theme.bg-surface, 0.14) : root.hovered ? Theme.bg-hover : Theme.bg-surface;
-        animate background, border-color { duration: Theme.dur-fast; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
         clip: true;
     }
     row := HorizontalLayout {
@@ -319,7 +319,7 @@ export component CategoryToggle {
             color: root.on || root.hovered ? Theme.text : Theme.text-secondary;
             vertical-alignment: center;
             overflow: elide;
-            animate color { duration: Theme.dur-fast; }
+            animate color { duration: root.hovered ? 0ms : Theme.dur-fast; }
         }
         if root.on: VerticalLayout {
             alignment: center;
@@ -420,6 +420,7 @@ export component Callout {
                 font-size: 12.5px;
                 color: Theme.text;
                 wrap: word-wrap;
+                min-width: 0; // a long word breaks anywhere: never the container's minimum width
                 // line-height 1.5, and exactly n lines high (Slint rounds a text block up to a
                 // whole pixel, which would push what follows down)
                 line-height-factor: 12.5px * 1.5 / max(0.1px, lines-probe.preferred-height / 10);

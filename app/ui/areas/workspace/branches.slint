@@ -1,7 +1,7 @@
 // Branches.tsx: the Branches section of the detail panels (workspace.css .branch-*): local
 // branches with switch / fast-forward / safe delete, remote-only branches to check out, and
 // the New branch form.
-import { Theme, Ease, Icons, Icon, Button, ButtonKind, ButtonSize, TextField, Checkbox, LinkToggle, Pill, TipTrigger } from "../../kit/kit.slint";
+import { Theme, Ease, Px, Icons, Icon, Button, ButtonKind, ButtonSize, TextField, Checkbox, LinkToggle, Pill, TipTrigger } from "../../kit/kit.slint";
 import { GitStatus, StatusState } from "../../api/types.slint";
 import { BranchesApi, BranchRow, RemoteRow } from "api.slint";
 import { SecTitle, SpinHint } from "common.slint";
@@ -96,7 +96,7 @@ component RowFrame {
         border-width: 1px;
         border-color: root.current ? Theme.accent-border : root.hovered ? Theme.border-strong : Theme.border-subtle;
         background: root.current ? Theme.accent-soft : Theme.bg-surface;
-        animate background, border-color { duration: Theme.dur-fast; }
+        animate background, border-color { duration: root.hovered ? 0ms : Theme.dur-fast; }
     }
 }
 
@@ -363,7 +363,7 @@ export component BranchesSection {
                 min-height: form-col.min-height;
                 preferred-height: form-col.preferred-height;
                 Rectangle {
-                    y: (1 - form.shown) * 4px;
+                    y: Px.snap((1 - form.shown) * 4px, 1phx);
                     border-radius: Theme.r-lg;
                     border-width: 1px;
                     border-color: Theme.accent-border;
@@ -373,7 +373,7 @@ export component BranchesSection {
                     drop-shadow-color: Theme.shadow-xs.a.color;
                 }
                 form-col := VerticalLayout {
-                    y: (1 - form.shown) * 4px;
+                    y: Px.snap((1 - form.shown) * 4px, 1phx);
                     padding: 12px; // 11 px + the 1 px border
                     spacing: 8px;
                     name-field := TextField {
