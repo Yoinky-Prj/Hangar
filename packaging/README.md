@@ -3,14 +3,14 @@
 The release pipeline for the native (Slint) `hangar.exe`. It is a drop-in
 replacement for what `tauri build --bundles nsis` produces today: copies
 installed by the Tauri installer update into the Slint version through their
-own in-app updater, and uninstall cleanly afterwards. Nothing here runs yet;
-`.github/workflows/release.yml` keeps shipping the Tauri app until the cut-over.
+own in-app updater, and uninstall cleanly afterwards. Since the cut-over
+`.github/workflows/release.yml` runs it for every published release.
 
 | File | What it is |
 | --- | --- |
 | `installer.nsi`, `utils.nsh` | The NSIS installer for a plain exe, adapted from Tauri's template |
 | `build-release.ps1` | exe + version -> the three release assets |
-| `release-slint.yml.draft` | `release.yml` as it should be at the cut-over |
+| `../.github/workflows/release.yml` | builds `app/` on every push to main; for a published release, the three assets |
 | `test/test-installer.ps1` | Install / update / uninstall tests under a test identity |
 
 ## Building the release assets
@@ -31,16 +31,15 @@ writes to `packaging/out/` (ignored by git), with today's names and format:
 Options: `-OutDir`, `-Tag` (default `v<version>`), `-Repository` (default
 `$env:GITHUB_REPOSITORY`, else `Yoinky-Prj/Hangar`), `-Notes`, `-PublishedAt`
 (default now, UTC), `-DownloadBaseUrl` (a local server instead of the release),
-`-Icon` (default the first of `app/assets/app-icon.ico`, `app/icons/icon.ico`,
-`src-tauri/icons/icon.ico`),
+`-Icon` (default `app/assets/app-icon.ico`),
 `-Makensis`. `-ProductName`, `-Publisher`, `-Identifier` and `-StartMenuFolder`
 exist only for test builds.
 
 The script refuses an exe whose version resource names another version. An
 installed copy compares `latest.json`'s version with the version it reports;
 if the exe reported an older one, every copy would be offered the update it
-had just installed, over and over. An exe without a version resource (like
-`app/` today) only gets a warning.
+had just installed, over and over. An exe without a version resource only gets
+a warning (the app has one: `app/assets/hangar.rc`, filled in by `build.rs`).
 
 ### NSIS
 
@@ -61,13 +60,14 @@ Tauri's `nsis_tauri_utils.dll` removed). `build-release.ps1` looks for
 CI downloads the exact zip Tauri's bundler uses
 (`tauri-apps/binary-releases`, `nsis-3.13.zip`, SHA-1
 `DB14F8AF2EA346B786C6AE19343F61AAF5E09B8E`, the hash pinned in
-tauri-bundler 2.10.6) and checks it; see the workflow draft.
+tauri-bundler 2.10.6) and checks it; see `.github/workflows/release.yml`.
 
 ## How an existing install upgrades
 
 The installed Tauri app checks `latest.json` of the latest release at start
-and every hour. When the user installs the update (`src-tauri/src/updates.rs`,
-`install_update`), with the Slint installer as the download:
+and every hour. When the user installs the update (the Tauri app's
+`updates.rs`, `install_update`; in the git history), with the Slint installer
+as the download:
 
 1. The Tauri app downloads `Hangar_X.Y.Z_x64-setup.exe` to
    `%TEMP%\Hangar-update\Hangar-setup.exe`.
@@ -108,8 +108,8 @@ and `hangar.exe.old`.
 
 ## Compatibility with Tauri's installer
 
-Compared with Tauri's template as tauri-cli 2.12.6 (`bun.lock`; tauri-bundler
-2.10.6) renders it for `src-tauri/tauri.conf.json`: `productName` Hangar,
+Compared with Tauri's template as tauri-cli 2.12.6 (tauri-bundler 2.10.6, the
+Tauri app's last versions) rendered it for the Tauri app's `tauri.conf.json`: `productName` Hangar,
 `identifier` io.hangar.desktop, `publisher` Yoinky-Prj, `installMode`
 currentUser, `startMenuFolder` Hangar, `homepage`, English only, LZMA,
 `allowDowngrades` (default true). The registry values were also checked
@@ -146,7 +146,7 @@ Tauri installer installs over a Slint install (not tested).
 `%LOCALAPPDATA%\io.hangar.desktop` holds only `EBWebView`, the WebView2
 profile (97 MB on the user's machine): caches, GPU caches, component data.
 Hangar's web UI stored nothing in the browser (no `localStorage`,
-`sessionStorage` or IndexedDB in `src/`); settings are in
+`sessionStorage` or IndexedDB in the React UI); settings are in
 `%APPDATA%\io.hangar.desktop`, untouched. So the profile is junk once the app
 is native, and is deleted, along with `%LOCALAPPDATA%\io.hangar.desktop` if
 that leaves it empty.
@@ -165,38 +165,12 @@ WebView2 profiles on this machine, one of them another Tauri app's: opening
   is running by design, and the update shouldn't stall). The uninstaller does
   it even without "Delete the application data": for the Slint version this
   isn't app data.
-- **The Slint app** has to do it for the main path, the in-app update from
-  the Tauri version: after `finish_update` has waited for the old process, on
-  a background thread, at every start (one `exists` check once it's gone; it
-  also covers the portable exe). Suggested code, e.g. in
-  `crates/hangar-core/src/updates.rs`:
-
-```rust
-/// The Tauri version kept a WebView2 profile, browser caches only, in
-/// %LOCALAPPDATA%\io.hangar.desktop\EBWebView. Deletes it, then that folder if
-/// it's left empty. A running WebView2 holds EBWebView\lockfile without delete
-/// sharing: while it can't be deleted (the old version's WebView2 is still
-/// closing, or a Tauri portable copy runs), wait, and give up after 30 s,
-/// leaving it for the next start. Run on a background thread after
-/// finish_update().
-pub fn remove_webview2_data() {
-    let Some(dir) = dirs::data_local_dir().map(|d| d.join(crate::paths::IDENTIFIER)) else { return };
-    let profile = dir.join("EBWebView");
-    for _ in 0..30 {
-        if !profile.exists() {
-            return;
-        }
-        match std::fs::remove_file(profile.join("lockfile")) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(std::time::Duration::from_secs(1)),
-            _ => {
-                let _ = std::fs::remove_dir_all(&profile);
-                let _ = std::fs::remove_dir(&dir); // only if empty
-                return;
-            }
-        }
-    }
-}
-```
+- **The Slint app** does it for the main path, the in-app update from the
+  Tauri version (`app/src/legacy.rs`, `remove_webview2_data`): after
+  `finish_update` has waited for the old process, on a background thread, at
+  every start (one `exists` check once it's gone; it also covers the portable
+  exe). While the lockfile can't be deleted it retries for 30 s, then leaves
+  the profile for the next start.
 
 ## What the Slint app must keep for this to work
 
@@ -208,10 +182,10 @@ The installer can only match Tauri's layout; these are the app's side of it:
 - It sets the AppUserModelID `io.hangar.desktop` (as `jumplist.rs` does), the
   ID on the shortcuts, so its windows group with the Start menu and taskbar
   pins; pins keep working because the exe path doesn't change.
-- It reports the release's version (the workflow draft writes the tag into
-  `app/Cargo.toml`, for `CARGO_PKG_VERSION`). Recommended: a `VERSIONINFO`
-  resource with that version too (`embed_resource::compile` takes macros), so
-  `build-release.ps1` can catch a mismatch.
+- It reports the release's version (the release workflow writes the tag into
+  `app/Cargo.toml`, for `CARGO_PKG_VERSION`), and has a `VERSIONINFO` resource
+  with that version too (`app/assets/hangar.rc`, filled in by `build.rs`), so
+  `build-release.ps1` catches a mismatch.
 - It treats itself as installed when `uninstall.exe` is next to it, reads
   `releases/latest/download/latest.json`, and installs updates with the same
   switches (`/S /UPDATE`, fallback `/P /UPDATE /R`): `hangar-core`'s
@@ -232,15 +206,23 @@ start over leftovers of an earlier run (`-CleanOnly` removes them), and
 removes everything it installed at the end, pass or fail.
 
 ```powershell
-pwsh packaging/test/test-installer.ps1 -TauriNsisDir <repo>\src-tauri\target\release\nsis\x64
+pwsh packaging/test/test-installer.ps1 -Payload app\target\release\hangar.exe -TauriNsisDir <tauri>\src-tauri\target\release\nsis\x64
 ```
 
-`-TauriNsisDir` is where `tauri build --bundles nsis` left the template it
-rendered; the test builds a real Tauri installer from it with the test
-identity (with Tauri's makensis and `nsis_tauri_utils.dll`). The payload is
-the app's exe (`cargo build --release` in `app/`),
-and the "Tauri-era" `hangar.exe` a small windowless stand-in that keeps
-running.
+`-Payload` is the exe to package; every copy the installers start runs under
+the test identifier (the script sets `HANGAR_IDENTIFIER`). `-TauriNsisDir` is
+where `tauri build --bundles nsis` left the template it rendered; the test
+builds a real Tauri installer from it with the test identity (with Tauri's
+makensis and `nsis_tauri_utils.dll`), and the "Tauri-era" `hangar.exe` is a
+small windowless stand-in that keeps running. The Tauri app was removed at the
+cut-over, so build that template in a checkout from just before it:
+
+```powershell
+git worktree add ..\hangar-tauri "$(git log -1 --format=%H --diff-filter=D -- src-tauri/tauri.conf.json)^"
+cd ..\hangar-tauri; bun install; bun run tauri build --bundles nsis
+```
+
+Without `-TauriNsisDir` the A steps are skipped.
 
 | Step | What it checks |
 | --- | --- |
@@ -267,10 +249,10 @@ the Claude desktop app's bash tool are (an install from there lands in
 `Packages\Claude_*`, invisible to Explorer and Settings), pwsh 7 from the
 Store writes through.
 
-## At the cut-over
+## The first Slint release
 
-1. Replace `.github/workflows/release.yml` with `release-slint.yml.draft`
-   (drop its header), adjusting paths if `app/` moved.
+1. `.github/workflows/release.yml` is the former `release-slint.yml.draft`
+   (done at the cut-over).
 2. Publish the first Slint release as usual. Installed Tauri copies find it
    through `latest.json` and update with their own code, which is the code
    already shipped: the installer must keep working with exactly `/S /UPDATE`

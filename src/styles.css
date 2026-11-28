@@ -1,7 +1,0 @@
-/* Hangar UI Design System — modular stylesheets bundled by Vite */
-@import "./styles/tokens.css";
-@import "./styles/base.css";
-@import "./styles/primitives.css";
-@import "./styles/overlays.css";
-@import "./styles/start.css";
-@import "./styles/workspace.css";

@@ -1,11 +1,18 @@
 # Hangar (Slint)
 
-The Slint version of Hangar's UI: package `hangar`, binary `hangar.exe`. It replaces the React +
-WebView2 UI in `src/` and the Tauri shell in `src-tauri/`; the backend is `crates/hangar-core`,
-called directly. Built in phases: the foundation (theme, widget kit, window shell, backend
-bridge), four areas ported in parallel (workspace, add-project, settings, start), then
-integration (phase 2a: second-launch handoff, several windows, packaging hooks, parity pass).
-React and Tauri stay in the repo until the cut-over (phase 2b).
+Hangar's app: package `hangar`, binary `hangar.exe`, a Slint UI over the backend in
+`crates/hangar-core`, called directly. It replaced the React + WebView2 UI (`src/`) and the
+Tauri shell (`src-tauri/`), which were removed at the cut-over (phase 2b). Built in phases:
+the foundation (theme, widget kit, window shell, backend bridge), four areas ported in parallel
+(workspace, add-project, settings, start), then integration (phase 2a: second-launch handoff,
+several windows, packaging hooks, parity pass).
+
+**Where the code came from.** Comments name the React and Tauri sources each piece was ported
+from (`AddProjectDialog.tsx`, `workspace.css`, `src/api.ts`, `src/styles/tokens.css`,
+`src-tauri/src/launch.rs`, ...). Those files are in the git history: the last commit that has
+them is the parent of the cut-over commit, so
+`git show "$(git log -1 --format=%H --diff-filter=D -- src/App.tsx)^:src/components/AddProjectDialog.tsx"`
+shows one (components are in `src/components/`, styles in `src/styles/`).
 
 ```powershell
 cd app
@@ -46,6 +53,7 @@ app/
   .cargo/config.toml        RUST_MIN_STACK for rustc (Slint's generated code is deep)
   assets/                   app icons (app-icon.svg is the source), hangar.rc
   tools/gen-icons.tsx       generates ui/icons/** and ui/kit/icons.slint from lucide-react
+                            (tools/ is its own small bun package: package.json, bun.lock)
   tools/brand-icons.ps1     renders ui/shell/brand/ (the chrome's app icon, one bitmap per scale)
   measure/                  resize / memory measuring scripts, shot.ps1
   ui/
@@ -321,21 +329,22 @@ content fades in, rows open and close.
   keeps closed ones `leaving` for `Theme.reflow`; the row animates its height, clipped.
 - Toasts in the stack open and close their slot with their entrance and exit.
 
-**Icons**: `Icons.<name>` for every lucide icon imported in `src/components` (48), plus
+**Icons**: `Icons.<name>` for the 48 lucide icons the React UI used (`ICONS` in
+`tools/gen-icons.tsx`), plus
 hand-made glyphs (`hangar-mark`, `github-mark`, `explorer-app`, `terminal-app`, `vscode-app`,
 `win-min` / `win-max` / `win-restore` / `win-close`, `check-mark`; the window chrome's brand
 is the full-colour app icon instead, `ui/shell/brand/`) and rotation frames
 (`loader-circle-frames`, `chevron-right-frames`, `chevron-down-frames`). Another lucide
-icon: import it in a React file or add it to `EXTRA` in `tools/gen-icons.tsx` and run
-`bun app/tools/gen-icons.tsx` from the repo root (after `bun install`); that's a foundation
-file, so ask, or put an SVG in your area folder.
+icon: add its name to `ICONS` in `tools/gen-icons.tsx`, then `cd app/tools; bun install;
+bun gen-icons.tsx` (lucide-react is pinned to 1.81.0, so the existing icons come out
+byte-identical).
 
 ## How it was checked
 
-- `measure/react-kit.html` draws the same samples as the gallery with the real stylesheets
-  (served by `bun run dev`; states forced with classes; `?dark` for the dark theme).
-  `measure/react-shot.ps1` captures it with headless Chrome (Blink, as WebView2; same fonts),
-  `measure/shot.ps1` captures the app or the gallery (`HANGAR_GALLERY_SCROLL` scrolls it), and
+- Before the cut-over, a React harness page (`measure/react-kit.html`, removed with the React
+  UI; it's in the git history) drew the same samples as the gallery with the real stylesheets,
+  and headless Chrome captured it (Blink, as WebView2; same fonts). `measure/shot.ps1`
+  captures the app or the gallery (`HANGAR_GALLERY_SCROLL` scrolls it), and
   `measure/compare.ps1` stacks the same region of both, magnified. Buttons (every kind and
   state), inputs, search, checkboxes, segmented, pills, chips, callouts, progress, the update
   and switcher buttons, toasts and tooltips were compared in both themes and fixed until they

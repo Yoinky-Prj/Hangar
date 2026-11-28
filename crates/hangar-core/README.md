@@ -6,13 +6,12 @@ workspaces and project metadata, git (bundled libgit2, no system git), GitHub
 store), app settings, the environment check, updates, the Windows jump list
 and launch arguments.
 
-Two apps use it:
+The app (`app/`, Slint) calls it directly. Until the cut-over (phase 2b) the
+Tauri app used it too (`src-tauri`, now removed; its `commands.rs` was a thin
+wrapper around this crate), which is why the API mirrors the Tauri commands.
 
-- `src-tauri` (the current app): `commands.rs` is a thin wrapper around it.
-- `app/` (the Slint app, being built): calls it directly.
-
-Behaviour, files, JSON and error texts are the ones the Tauri app has always
-had; the Tauri app was only rewired onto this crate.
+Behaviour, files, JSON and error texts are the ones the Tauri app always had,
+so an installed Tauri version's settings, workspaces and sign-in carry over.
 
 ## Using it
 
@@ -21,16 +20,17 @@ had; the Tauri app was only rewired onto this crate.
 hangar-core = { path = "../crates/hangar-core" }
 ```
 
-There's no Cargo workspace during the migration: each app builds this crate
-into its own `target/`. `Cargo.lock` here was seeded from `src-tauri/Cargo.lock`,
-so both resolve the same versions; keep them in step when you change
-dependencies (no package here should differ in version from src-tauri's lock).
+There's no Cargo workspace (yet; a planned clean-up): `app/` builds this crate
+into its own `target/`. `Cargo.lock` here was seeded from the Tauri app's lock;
+keep it in step with `app/Cargo.lock` when you change dependencies (no package
+here should differ in version from the app's lock).
 `cargo test` here runs the unit tests; `cargo test -- --ignored` adds three
 that clone and query real GitHub repos (read-only, unauthenticated).
 
 Everything is reachable from one value, [`Hangar`](src/hangar.rs). It has one
-method per Tauri command, with the command's name, arguments, result type and
-error text, so a screen ported from `src/api.ts` maps across directly:
+method per (former) Tauri command, with the command's name, arguments, result
+type and error text, which is how the React UI's calls (its `src/api.ts`, in
+the git history) mapped across when the screens were ported:
 `api.gitFetch(path)` is `hangar.git_fetch(&path).await`, `api.cloneRepo(root,
 jobId, args)` is `hangar.clone_repo(&root, &job_id, args).await`. The result
 types are the Rust structs the React UI receives as JSON (field names are the
@@ -163,8 +163,9 @@ Tauri app sends exactly this string to JS; `AppError` serializes as it).
 | GitHub token | credential store, service `io.hangar.desktop`, account `github-token` |
 
 `Paths::standard()` equals the Tauri app's `app_config_dir()`
-(`dirs::config_dir()` + identifier, same `dirs` crate). The Tauri app builds
-it with `Paths::for_identifier(<tauri.conf.json identifier>)`.
+(`dirs::config_dir()` + identifier, same `dirs` crate), so the installed Tauri
+version's files are found. The app builds it with
+`Paths::for_identifier(identifier)` (`HANGAR_IDENTIFIER` picks a test identity).
 
 Inside each workspace (all handled by the `workspace` and `meta` modules):
 `.hangar/workspace.json` (name, categories), `.hangar/index.json`, the section
@@ -237,11 +238,10 @@ Free functions and types outside `Hangar`:
 
 Not in this crate, because it belongs to the window toolkit:
 
-- the single-instance handoff (Tauri: `tauri-plugin-single-instance`). On a
-  second launch: `check_for_update_soon()`, then `launch::parse` its
+- the single-instance handoff (`app/src/instance.rs`, the protocol of the
+  Tauri app's `tauri-plugin-single-instance`). On a second launch: `check_for_update_soon()`, then `launch::parse` its
   arguments and focus `Windows::window_showing` / `last_focused` or open a
   window with that intent;
-- folder pickers (Tauri: `tauri-plugin-dialog`);
-- the frameless window, its title (`launch::window_title`), showing it after
-  the first frame;
-- WebView2 workarounds (`src-tauri/src/resize.rs`).
+- folder pickers (`app/src/platform.rs`);
+- the frameless window (`app/src/frame.rs`), its title
+  (`launch::window_title`), showing it after the first frame.

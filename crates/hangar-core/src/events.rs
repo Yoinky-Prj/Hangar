@@ -4,8 +4,9 @@
 //! update checker's thread), never the UI thread, so a UI forwards each event
 //! to its own event loop.
 //!
-//! The Tauri app emits every event to all windows under [`Event::name`] with
-//! [`Event`]'s payload serialized as the React UI expects (see `src/api.ts`).
+//! The Tauri app emitted every event to all windows under [`Event::name`], with
+//! [`Event`]'s payload serialized as the React UI expected; both are left from then
+//! (dropping them is a planned clean-up). The Slint app handles the events itself.
 
 use crate::git::JobProgress;
 use crate::updates::UpdateInfo;

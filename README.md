@@ -40,14 +40,37 @@ Windows Settings › Apps › Hangar › Uninstall. Your workspaces and projects
 
 ## Build from source
 
-You need [bun](https://bun.sh) and [Rust](https://rustup.rs).
+You need [Rust](https://rustup.rs) (stable, with the MSVC toolchain that rustup sets up on
+Windows: the Visual Studio C++ build tools and the Windows SDK). Nothing else: Git is built in,
+and the UI is native ([Slint](https://slint.dev)), so there's no Node and no WebView2.
 
 ```powershell
-bun install
-bun run tauri dev     # run it
-bun run tauri build   # build the installer
+cd app
+cargo build --release            # target\release\hangar.exe
+cargo test                       # the app's tests; the backend's: cd ..\crates\hangar-core; cargo test
 ```
+
+Run it under a test identity, so it keeps its own settings and GitHub sign-in:
+
+```powershell
+$env:HANGAR_IDENTIFIER = "io.hangar.desktop.dev"
+.\target\release\hangar.exe
+```
+
+Without `HANGAR_IDENTIFIER` a release build is Hangar itself: the installed copy's settings,
+sign-in and window (with Hangar running, starting it again just brings that window forward).
+`cargo run` makes a debug build, which always keeps its own settings. `app/README.md` has the
+details, and `packaging/README.md` how the installer is built (`packaging/build-release.ps1`,
+NSIS 3); releases are built by `.github/workflows/release.yml`.
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+The UI is built with [Slint](https://slint.dev), used under the Slint Royalty-free License 2.0,
+which asks for the #MadeWithSlint badge below. `app/vendor/i-slint-renderer-software` is a
+patched copy of Slint's software renderer (see its `HANGAR-PATCH.md`): it stays under Slint's
+licence (`GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0`,
+texts in its `LICENSES/` folder), not MIT.
+
+<a href="https://slint.dev"><img alt="#MadeWithSlint" src="https://raw.githubusercontent.com/slint-ui/slint/v1.19.1/logo/MadeWithSlint-logo-whitebg.png" height="32"></a>

@@ -27,3 +27,11 @@ already covers.)
 Updating Slint: copy the new version of the crate here, re-apply the three edits above
 (search for "Hangar patch"), and bump the version in this note. If Slint gains its own text
 gamma, drop the patch.
+
+## Licence
+
+This folder is Slint's code and stays under Slint's licence, not Hangar's MIT licence: the
+crate's `license` in `Cargo.toml` (`GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR
+LicenseRef-Slint-Software-3.0`), texts in `LICENSES/`. The patch above is offered under the same
+terms. Hangar uses Slint under the Royalty-free License 2.0, attributed with the #MadeWithSlint
+badge in the repository's `README.md`.

@@ -62,8 +62,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
-# As src-tauri's. Fat LTO: 1.1 MB smaller than thin, same frame times. opt-level "s" for the
-# generated UI code would save 4 MB more, but resizing gets 20-40 % slower per frame.
+# As the Tauri app's release profile was. Fat LTO: 1.1 MB smaller than thin, same frame times.
+# opt-level "s" for the generated UI code would save 4 MB more, but resizing gets 20-40 %
+# slower per frame.
 [profile.release]
 lto = true
 codegen-units = 1

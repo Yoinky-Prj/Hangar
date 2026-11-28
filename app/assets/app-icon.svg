@@ -1,5 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
-  <!-- Hangar app icon. Regenerate the icon files with: bunx tauri icon src-tauri/app-icon.svg
+  <!-- Hangar app icon. Regenerate the icon files with `bunx @tauri-apps/cli icon app/assets/app-icon.svg -o <dir>`
+       and copy icon.ico to app-icon.ico (the exe and installer icon) and 64x64.png to app-icon.png (the window icon);
+       the chrome's bitmaps come from `pwsh app/tools/brand-icons.ps1`.
        A barrel-roof hangar seen from three-quarters, doors open, with three crates inside in the
        app's section colors (blue = Projects, teal = Reference, amber = Archive). -->
   <defs>

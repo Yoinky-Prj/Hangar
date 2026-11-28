@@ -83,7 +83,7 @@ $makensisExe = Find-Makensis
 
 if (-not $Icon) {
     $repo = Split-Path $PSScriptRoot -Parent
-    $Icon = @('app\assets\app-icon.ico', 'app\icons\icon.ico', 'src-tauri\icons\icon.ico') |
+    $Icon = @('app\assets\app-icon.ico') |
         ForEach-Object { Join-Path $repo $_ } |
         Where-Object { Test-Path -LiteralPath $_ } |
         Select-Object -First 1
@@ -131,7 +131,7 @@ Copy-Item -LiteralPath $Exe -Destination $portable
 
 $base = if ($DownloadBaseUrl) { $DownloadBaseUrl.TrimEnd('/') } else { "https://github.com/$Repository/releases/download/$Tag" }
 # Installed copies read this from releases/latest/download/latest.json
-# (src-tauri/src/updates.rs: struct Latest).
+# (crates/hangar-core/src/updates.rs: struct Latest).
 [ordered]@{
     version  = $Version
     notes    = $Notes

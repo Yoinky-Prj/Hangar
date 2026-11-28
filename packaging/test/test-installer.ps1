@@ -12,7 +12,7 @@ under -WorkDir. Everything it installed is removed at the end, pass or fail.
 A. A copy installed by Tauri's installer (the template Tauri rendered for
    Hangar, built with the test identity) in a custom folder:
    A1 Tauri installer, silent, into the custom folder
-   A2 the in-app update, as src-tauri/src/updates.rs does it: rename the
+   A2 the in-app update, as hangar-core's updates.rs does it: rename the
       running hangar.exe aside, run the new setup with /S /UPDATE
    A3 the updater's fallback, /P /UPDATE /R, with the app running
    A4 a silent reinstall (/S) over it
@@ -27,9 +27,14 @@ pwsh 7 from the Store writes through.
 The test apps are briefly visible in A3 (Restart Manager has to close a real
 window there).
 
+.PARAMETER Payload
+The hangar.exe to package (app\target\release\hangar.exe after `cargo build --release` in
+app/). Every copy the installers start runs under the test identifier (HANGAR_IDENTIFIER).
+
 .PARAMETER TauriNsisDir
 The folder where `tauri build --bundles nsis` left its rendered installer.nsi
-(src-tauri\target\release\nsis\x64). Without it, A is skipped.
+(src-tauri\target\release\nsis\x64 in a checkout from before the cut-over; see
+packaging/README.md). Without it, A is skipped.
 #>
 [CmdletBinding()]
 param(
@@ -166,8 +171,11 @@ function Wait-Uninstalled([string] $dir) {
 
 # ------------------------------------------------------------------ build ---
 
-if (-not $Payload) { $Payload = Join-Path $repo 'app\target\release\hangar.exe' }
+if (-not $Payload) { throw 'Pass -Payload: the hangar.exe to package (app\target\release\hangar.exe after cargo build --release in app/).' }
 $Payload = (Resolve-Path -LiteralPath $Payload).Path
+# The app takes its identity from HANGAR_IDENTIFIER: a copy an installer starts (/R, the finish
+# page) inherits this, so it never uses Hangar's settings, sign-in or single-instance lock.
+$env:HANGAR_IDENTIFIER = $Id
 $payloadHash = (Get-FileHash $Payload).Hash
 
 New-Item -ItemType Directory -Force $WorkDir | Out-Null
@@ -210,7 +218,7 @@ if ($TauriNsisDir) {
     New-Item -ItemType Directory $tauriDir | Out-Null
     Copy-Item (Join-Path $TauriNsisDir '*.nsh') $tauriDir
     $tauriSetup = Join-Path $tauriDir "${Product}_0.1.0_x64-setup.exe"
-    $icon = Join-Path $repo 'src-tauri\icons\icon.ico'
+    $icon = Join-Path $repo 'app\assets\app-icon.ico'
     $values = @{
         MANUFACTURER = $Publisher; PRODUCTNAME = $Product; BUNDLEID = $Id; STARTMENUFOLDER = $Product
         VERSION = '0.1.0'; VERSIONWITHBUILD = '0.1.0.0'; MAINBINARYSRCPATH = $standIn; OUTFILE = $tauriSetup

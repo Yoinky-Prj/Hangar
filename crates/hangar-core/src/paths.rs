@@ -10,7 +10,8 @@
 use crate::error::{msg, AppResult};
 use std::path::{Path, PathBuf};
 
-/// The app identifier (tauri.conf.json `identifier`).
+/// The app identifier: the Tauri app's (its tauri.conf.json `identifier`), kept so the installed
+/// version's settings, sign-in, single-instance lock and taskbar identity carry over.
 pub const IDENTIFIER: &str = "io.hangar.desktop";
 
 #[derive(Clone, Debug, PartialEq, Eq)]

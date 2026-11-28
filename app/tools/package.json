@@ -1,0 +1,14 @@
+{
+  "name": "hangar-icon-tools",
+  "private": true,
+  "type": "module",
+  "description": "Only for gen-icons.tsx: renders the lucide icons into app/ui/icons and app/ui/kit/icons.slint.",
+  "scripts": {
+    "icons": "bun gen-icons.tsx"
+  },
+  "devDependencies": {
+    "lucide-react": "1.81.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}

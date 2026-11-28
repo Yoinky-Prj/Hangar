@@ -1,2 +1,2 @@
-# Built on its own (cargo test here); src-tauri and app/ build it into their own target folders.
+# Built on its own (cargo test here); app/ builds it into its own target folder.
 /target/

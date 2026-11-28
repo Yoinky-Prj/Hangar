@@ -112,16 +112,3 @@ mod tests {
         assert!(!h.row_data(3).unwrap().space_after);
     }
 }
-
-#[cfg(test)]
-mod env_dump {
-    /// `cargo test --bin hangar env_dump -- --ignored --nocapture`: the environment check, for
-    /// the React harness's mock (ui/areas/settings/measure).
-    #[test]
-    #[ignore]
-    fn env_dump() {
-        for t in hangar_core::system::detect().tools {
-            println!("{:?}", t);
-        }
-    }
-}

@@ -1,16 +1,9 @@
 # Logs
 logs
 *.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
 
+# bun packages (app/tools is a small bun package for the icon generator)
 node_modules
-dist
-dist-ssr
-*.local
 
 # Editor directories and files
 .vscode/*
