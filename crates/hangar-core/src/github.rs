@@ -242,6 +242,8 @@ struct RepoResp {
     archived: bool,
     description: Option<String>,
     pushed_at: Option<String>,
+    #[serde(default)]
+    created_at: Option<String>,
     html_url: String,
     #[serde(default)]
     stargazers_count: u64,
@@ -371,8 +373,18 @@ pub async fn account(client: &Client, st: &StoredToken) -> AppResult<Account> {
     })
 }
 
-/// Every repo you own, collaborate on, or can see through an org membership.
+/// Every repo you own, collaborate on, or can see through an org membership, most recently
+/// pushed first.
+///
+/// `/user/repos` is that list, but GitHub answers it from a copy of your access that can be
+/// about a minute old, so a repo created just now isn't in it yet. Measured with a new repo
+/// in an organization: 50 s behind, the same with another sort order, an extra query
+/// parameter or `Cache-Control: no-cache`, while the organization's own list had it within
+/// 2 s. So the newest repos of each of your organizations are asked for alongside, and the
+/// ones created in the last [`NEW_REPO_MINUTES`] that the list lacks go in front of it.
 pub async fn list_repos(client: &Client, token: &str) -> AppResult<Vec<GhRepo>> {
+    // Started first, to run while the list's pages load.
+    let newest = tokio::spawn(newest_org_repos(client.clone(), token.to_string()));
     let mut out = Vec::new();
     for page in 1..=30 {
         let path = format!(
@@ -385,7 +397,60 @@ pub async fn list_repos(client: &Client, token: &str) -> AppResult<Vec<GhRepo>> 
             break;
         }
     }
-    Ok(out)
+    Ok(merge_new(out, newest.await.unwrap_or_default(), Utc::now()))
+}
+
+/// How long after its creation a repo may be missing from `/user/repos` (see [`list_repos`]):
+/// about a minute when measured, with a wide margin.
+const NEW_REPO_MINUTES: i64 = 15;
+
+/// The 100 most recently created repos of each organization you belong to. Best effort:
+/// whatever can't be asked (no `read:org` on a personal token, an organization that doesn't
+/// let this sign-in in) is left out, and the list is then as fresh as GitHub's own.
+async fn newest_org_repos(client: Client, token: String) -> Vec<RepoResp> {
+    async fn ask<T: serde::de::DeserializeOwned + Default>(client: &Client, token: &str, path: &str) -> T {
+        match get(client, Some(token), path).send().await {
+            Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
+            _ => T::default(),
+        }
+    }
+    let orgs: Vec<OrgResp> = ask(&client, &token, "/user/orgs?per_page=100").await;
+    let mut asks = tokio::task::JoinSet::new();
+    for org in orgs {
+        let (client, token) = (client.clone(), token.clone());
+        asks.spawn(async move {
+            let path = format!("/orgs/{}/repos?per_page=100&sort=created&direction=desc", org.login);
+            ask::<Vec<RepoResp>>(&client, &token, &path).await
+        });
+    }
+    let mut out = Vec::new();
+    while let Some(repos) = asks.join_next().await {
+        out.extend(repos.unwrap_or_default());
+    }
+    out
+}
+
+/// `list` with the repos of `fresh` in front that were created in the last
+/// [`NEW_REPO_MINUTES`] and aren't in it, newest first. Older ones the list lacks are left
+/// out: they are repos of an organization that your membership doesn't give you.
+fn merge_new(mut list: Vec<GhRepo>, fresh: Vec<RepoResp>, now: DateTime<Utc>) -> Vec<GhRepo> {
+    let since = now - Duration::minutes(NEW_REPO_MINUTES);
+    let mut new: Vec<(DateTime<Utc>, GhRepo)> = Vec::new();
+    for r in fresh {
+        let Some(created) = r.created_at.as_deref().and_then(|c| DateTime::parse_from_rfc3339(c).ok()) else { continue };
+        let created = created.with_timezone(&Utc);
+        let known = |have: &GhRepo| have.full_name.eq_ignore_ascii_case(&r.full_name);
+        if created >= since && !list.iter().any(known) && !new.iter().any(|(_, n)| known(n)) {
+            new.push((created, GhRepo::from(r)));
+        }
+    }
+    if new.is_empty() {
+        return list;
+    }
+    new.sort_by(|a, b| b.0.cmp(&a.0));
+    let mut out: Vec<GhRepo> = new.into_iter().map(|(_, r)| r).collect();
+    out.append(&mut list);
+    out
 }
 
 #[derive(Deserialize)]
@@ -597,6 +662,34 @@ mod tests {
         assert_eq!(names.first(), Some(&"tauri-apps/tauri"), "{names:?}");
         let branches = rt.block_on(list_branches(&c, None, "octocat", "Hello-World")).unwrap();
         assert!(branches.iter().any(|b| b == "master"), "{branches:?}");
+    }
+
+    fn resp(full: &str, created: &str) -> RepoResp {
+        serde_json::from_value(json!({
+            "full_name": full, "name": full.split('/').nth(1).unwrap(), "owner": { "login": full.split('/').next().unwrap() },
+            "private": true, "fork": false, "description": null, "pushed_at": created, "created_at": created,
+            "html_url": format!("https://github.com/{full}")
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn repos_created_just_now_go_in_front_of_the_list() {
+        let list = || vec![repo("org/app", 0), repo("me/notes", 0)];
+        let names = |v: Vec<GhRepo>| v.into_iter().map(|r| r.full_name).collect::<Vec<_>>();
+        let now = t0();
+
+        // Created 1 and 5 minutes ago and not in the list yet: in front, newest first.
+        let fresh = vec![resp("org/older", "2026-11-26T11:55:00Z"), resp("org/newest", "2026-11-26T11:59:00Z")];
+        assert_eq!(names(merge_new(list(), fresh, now)), ["org/newest", "org/older", "org/app", "me/notes"]);
+
+        // Already listed (GitHub caught up; names compare without case), or listed twice: once.
+        let fresh = vec![resp("Org/App", "2026-11-26T11:59:00Z"), resp("org/new", "2026-11-26T11:58:00Z"), resp("org/new", "2026-11-26T11:58:00Z")];
+        assert_eq!(names(merge_new(list(), fresh, now)), ["org/new", "org/app", "me/notes"]);
+
+        // Old and not in the list: an organization's repo your membership doesn't give you.
+        let fresh = vec![resp("org/someone-elses", "2026-11-20T09:00:00Z"), resp("org/no-date", "not a date")];
+        assert_eq!(names(merge_new(list(), fresh, now)), ["org/app", "me/notes"]);
     }
 
     #[test]
