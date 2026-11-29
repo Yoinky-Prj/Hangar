@@ -2,7 +2,7 @@
 //! section folders: `Projects`, `Reference` and `.archive`.
 
 use crate::error::{io_ctx, msg, AppResult};
-use crate::meta::{self, write_json_atomic, ProjectMeta, Section, Source, SourceKind, Stored};
+use crate::meta::{self, write_json_atomic, Parsed, ProjectMeta, Section, Source, SourceKind, Stored, Unknown};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -19,6 +19,8 @@ pub struct Category {
     pub id: String,
     pub name: String,
     pub color: String,
+    #[serde(flatten)]
+    pub unknown: Unknown,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -29,15 +31,43 @@ pub struct WorkspaceConfig {
     pub created_at: DateTime<Utc>,
     #[serde(default)]
     pub categories: Vec<Category>,
+    #[serde(flatten)]
+    pub unknown: Unknown,
+}
+
+impl WorkspaceConfig {
+    /// The format of `workspace.json` this Hangar writes, and the latest it reads
+    /// (`meta.rs` has the rules).
+    pub const VERSION: u32 = 1;
 }
 
 /// Backup of every project's metadata, so a deleted-then-recloned repo gets
 /// its id, categories and section back.
-#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Index {
+    /// The file's format. Files from before this field are 1.
+    #[serde(default = "Index::version")]
+    pub version: u32,
     #[serde(default)]
     pub projects: BTreeMap<String, IndexEntry>,
+    #[serde(flatten)]
+    pub unknown: Unknown,
+}
+
+impl Index {
+    /// The format of `index.json` this Hangar writes, and the latest it reads.
+    pub const VERSION: u32 = 1;
+
+    fn version() -> u32 {
+        Self::VERSION
+    }
+}
+
+impl Default for Index {
+    fn default() -> Self {
+        Index { version: Self::VERSION, projects: BTreeMap::new(), unknown: Unknown::new() }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -49,6 +79,15 @@ pub struct IndexEntry {
     #[serde(default)]
     pub missing: bool,
     pub updated_at: DateTime<Utc>,
+    #[serde(flatten)]
+    pub unknown: Unknown,
+}
+
+impl IndexEntry {
+    /// The entry for a project that is there now.
+    fn present(root: &Path, path: &Path, meta: &ProjectMeta, unknown: Unknown) -> Self {
+        IndexEntry { folder: rel_folder(root, path), meta: meta.clone(), missing: false, updated_at: Utc::now(), unknown }
+    }
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -215,7 +254,12 @@ pub fn load_config(root: &Path) -> AppResult<WorkspaceConfig> {
     require_workspace(root)?;
     let p = ws_dir(root).join(WS_FILE);
     let s = fs::read_to_string(&p).map_err(|e| io_ctx(e, "read", &p))?;
-    Ok(serde_json::from_str(&s)?)
+    match meta::parse(&s, WorkspaceConfig::VERSION) {
+        Parsed::Ours(cfg) => Ok(cfg),
+        // Every change to the workspace's settings loads them first, so none gets to save.
+        Parsed::Newer(found) => Err(meta::newer_format(&p, found, WorkspaceConfig::VERSION)),
+        Parsed::NotOurs(e) => Err(e.into()),
+    }
 }
 
 pub fn save_config(root: &Path, cfg: &WorkspaceConfig) -> AppResult<()> {
@@ -233,10 +277,11 @@ pub fn init_workspace(root: &Path) -> AppResult<WorkspaceConfig> {
         return load_config(root);
     }
     let cfg = WorkspaceConfig {
-        version: 1,
+        version: WorkspaceConfig::VERSION,
         name: root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| "Workspace".into()),
         created_at: Utc::now(),
         categories: Vec::new(),
+        unknown: Unknown::new(),
     };
     save_config(root, &cfg)?;
     write_json_atomic(&ws_dir(root).join(INDEX_FILE), &Index::default())?;
@@ -248,14 +293,22 @@ pub fn load_index(root: &Path) -> Index {
 }
 
 /// The index, to change and save again. `None` when the file is there but can't be read
-/// right now: then it is left as it is (the index only mirrors the projects' own metadata
-/// and remembers removed ones, so a missed update costs little; writing an empty one over
-/// it would lose those). A file that isn't Hangar's has been moved aside (`index.json.bad`).
+/// right now, or is a newer Hangar's: then it is left as it is (the index only mirrors the
+/// projects' own metadata and remembers removed ones, so a missed update costs little;
+/// writing an empty one over it would lose those). A file that isn't Hangar's has been moved
+/// aside (`index.json.bad`).
 fn index_to_change(root: &Path) -> Option<Index> {
-    match meta::read_stored(&ws_dir(root).join(INDEX_FILE)) {
+    let file = ws_dir(root).join(INDEX_FILE);
+    match meta::read_stored(&file, Index::VERSION) {
         Stored::Found(idx) => Some(idx),
         Stored::Missing | Stored::SetAside(_) => Some(Index::default()),
         Stored::Unreadable(_) => None,
+        Stored::Newer(found) => {
+            if meta::first_time(&file) {
+                crate::logfile::note(meta::newer_format(&file, found, Index::VERSION));
+            }
+            None
+        }
     }
 }
 
@@ -269,10 +322,8 @@ fn rel_folder(root: &Path, path: &Path) -> String {
 
 fn upsert_index(root: &Path, path: &Path, m: &ProjectMeta) -> AppResult<()> {
     let Some(mut idx) = index_to_change(root) else { return Ok(()) };
-    idx.projects.insert(
-        m.id.clone(),
-        IndexEntry { folder: rel_folder(root, path), meta: m.clone(), missing: false, updated_at: Utc::now() },
-    );
+    let unknown = idx.projects.remove(&m.id).map(|e| e.unknown).unwrap_or_default();
+    idx.projects.insert(m.id.clone(), IndexEntry::present(root, path, m, unknown));
     save_index(root, &idx)
 }
 
@@ -343,10 +394,8 @@ pub fn scan(root: &Path) -> AppResult<Vec<ProjectEntry>> {
                 }
                 seen.insert(mm.id.clone());
                 if let Some(idx) = idx.as_mut() {
-                    idx.projects.insert(
-                        mm.id.clone(),
-                        IndexEntry { folder: rel_folder(root, &path), meta: mm.clone(), missing: false, updated_at: Utc::now() },
-                    );
+                    let unknown = idx.projects.remove(&mm.id).map(|e| e.unknown).unwrap_or_default();
+                    idx.projects.insert(mm.id.clone(), IndexEntry::present(root, &path, mm, unknown));
                 }
             }
             out.push(entry_for(&path, s, m));
@@ -413,7 +462,7 @@ pub fn move_project(root: &Path, path: &Path, target: Section) -> AppResult<Proj
         let remote = meta::detect_remote(&dest);
         ProjectMeta::new(
             from,
-            Source { kind: SourceKind::Adopted, remote: remote.as_ref().map(Into::into), imported_from: None },
+            Source::new(SourceKind::Adopted, remote.as_ref().map(Into::into), None),
             Vec::new(),
         )
     });
@@ -451,7 +500,7 @@ pub fn adopt(root: &Path, path: &Path) -> AppResult<ProjectEntry> {
         }
         None => ProjectMeta::new(
             section,
-            Source { kind: SourceKind::Adopted, remote: remote.as_ref().map(Into::into), imported_from: None },
+            Source::new(SourceKind::Adopted, remote.as_ref().map(Into::into), None),
             Vec::new(),
         ),
     };
@@ -487,7 +536,7 @@ pub fn add_category(root: &Path, name: &str, color: &str) -> AppResult<Workspace
     if cfg.categories.iter().any(|c| c.name.eq_ignore_ascii_case(name)) {
         return Err(msg(format!("A category called \"{name}\" already exists.")));
     }
-    cfg.categories.push(Category { id: uuid::Uuid::new_v4().to_string(), name: name.into(), color: color.into() });
+    cfg.categories.push(Category { id: uuid::Uuid::new_v4().to_string(), name: name.into(), color: color.into(), unknown: Unknown::new() });
     save_config(root, &cfg)?;
     Ok(cfg)
 }
@@ -626,6 +675,123 @@ mod tests {
         assert!(meta::read_meta(&p).unwrap().unwrap().categories.is_empty());
     }
 
+    fn json(path: &Path) -> serde_json::Value {
+        serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// Adds `fields` to the JSON object in `path`, as a newer Hangar's save would have.
+    fn add_fields(path: &Path, fields: serde_json::Value) {
+        let mut v = json(path);
+        v.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        fs::write(path, serde_json::to_string_pretty(&v).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn what_a_newer_hangar_added_is_kept_at_every_level() {
+        let (_t, root) = ws();
+        let p = section_dir(&root, Section::Projects).join("o__r");
+        fs::create_dir_all(&p).unwrap();
+        let remote = crate::naming::parse_repo_input("o/r").unwrap();
+        let m = ProjectMeta::new(Section::Projects, Source::new(SourceKind::Clone, Some((&remote).into()), None), Vec::new());
+        save_project_meta(&root, &p, &m).unwrap();
+        add_category(&root, "Bots", "#f00").unwrap();
+
+        // The project's file: a new field at the top, in its source and in the remote.
+        let project = meta::meta_path(&p);
+        let mut v = json(&project);
+        v["pinned"] = true.into();
+        v["source"]["via"] = "ssh".into();
+        v["source"]["remote"]["defaultBranch"] = "main".into();
+        fs::write(&project, v.to_string()).unwrap();
+        // The workspace's: at the top and in a category. The index's: at the top and in an entry.
+        let config = ws_dir(&root).join(WS_FILE);
+        let mut v = json(&config);
+        v["layout"] = serde_json::json!({ "sidebar": 240 });
+        v["categories"][0]["icon"] = "robot".into();
+        fs::write(&config, v.to_string()).unwrap();
+        let index = ws_dir(&root).join(INDEX_FILE);
+        let mut v = json(&index);
+        v["lastScan"] = "2027-01-01T00:00:00Z".into();
+        v["projects"][&m.id]["starred"] = true.into();
+        fs::write(&index, v.to_string()).unwrap();
+
+        // Everything that rewrites them: a rename, a move, a scan, a category change.
+        set_name(&root, &p, Some("Named")).unwrap();
+        let moved = move_project(&root, &p, Section::Reference).unwrap();
+        scan(&root).unwrap();
+        let id = load_config(&root).unwrap().categories[0].id.clone();
+        update_category(&root, &id, "Robots", "#0f0").unwrap();
+        add_category(&root, "Sites", "#00f").unwrap();
+
+        let v = json(&meta::meta_path(Path::new(&moved.path)));
+        assert_eq!(v["name"], "Named");
+        assert_eq!(v["pinned"], true);
+        assert_eq!(v["source"]["via"], "ssh");
+        assert_eq!(v["source"]["remote"]["defaultBranch"], "main");
+        let v = json(&config);
+        assert_eq!(v["layout"]["sidebar"], 240);
+        assert_eq!(v["categories"][0]["name"], "Robots");
+        assert_eq!(v["categories"][0]["icon"], "robot");
+        let v = json(&index);
+        assert_eq!(v["lastScan"], "2027-01-01T00:00:00Z");
+        assert_eq!(v["projects"][&m.id]["starred"], true);
+        assert_eq!(v["projects"][&m.id]["meta"]["pinned"], true, "the index's copy of the project's file too");
+        assert_eq!(v["version"], 1, "an index from before the field gets it");
+    }
+
+    #[test]
+    fn a_project_file_in_a_newer_format_is_left_alone() {
+        let (_t, root) = ws();
+        let p = section_dir(&root, Section::Projects).join("o__r");
+        fs::create_dir_all(&p).unwrap();
+        adopt(&root, &p).unwrap();
+        let project = meta::meta_path(&p);
+        add_fields(&project, serde_json::json!({ "version": 2, "section": { "now": "projects" } }));
+        let newer = fs::read_to_string(&project).unwrap();
+
+        let e = meta::read_meta(&p).unwrap_err().to_string();
+        assert!(e.contains("newer Hangar") && e.contains("format 2"), "{e}");
+        // It is still listed (as a folder Hangar has nothing on), and nothing gets to write.
+        let listed = scan(&root).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert!(!listed[0].managed);
+        assert!(adopt(&root, &p).is_err());
+        assert!(set_name(&root, &p, Some("A")).is_err());
+        assert!(set_categories(&root, &p, Vec::new()).is_err());
+        assert!(move_project(&root, &p, Section::Archive).is_err());
+        assert!(unarchive(&root, &p).is_err());
+        assert!(p.is_dir(), "not moved either");
+        assert_eq!(fs::read_to_string(&project).unwrap(), newer);
+    }
+
+    #[test]
+    fn workspace_files_in_a_newer_format_are_left_alone() {
+        let (_t, root) = ws();
+        let p = section_dir(&root, Section::Projects).join("o__r");
+        fs::create_dir_all(&p).unwrap();
+        adopt(&root, &p).unwrap();
+        let cfg = add_category(&root, "Bots", "#f00").unwrap();
+
+        let index = ws_dir(&root).join(INDEX_FILE);
+        add_fields(&index, serde_json::json!({ "version": 2 }));
+        let newer_index = fs::read_to_string(&index).unwrap();
+        // What the user asks for still works; the index just isn't kept up.
+        assert_eq!(scan(&root).unwrap().len(), 1);
+        set_name(&root, &p, Some("A")).unwrap();
+        assert!(load_index(&root).projects.is_empty(), "not read as ours");
+        assert_eq!(fs::read_to_string(&index).unwrap(), newer_index);
+
+        let config = ws_dir(&root).join(WS_FILE);
+        add_fields(&config, serde_json::json!({ "version": 2 }));
+        let newer_config = fs::read_to_string(&config).unwrap();
+        let e = load_config(&root).unwrap_err().to_string();
+        assert!(e.contains("newer Hangar") && e.contains("format 2"), "{e}");
+        assert!(add_category(&root, "Sites", "#00f").is_err());
+        assert!(update_category(&root, &cfg.categories[0].id, "Robots", "#0f0").is_err());
+        assert!(delete_category(&root, &cfg.categories[0].id).is_err());
+        assert_eq!(fs::read_to_string(&config).unwrap(), newer_config);
+    }
+
     #[test]
     fn previous_metadata_is_found_after_folder_removed() {
         let (_t, root) = ws();
@@ -634,7 +800,7 @@ mod tests {
         let remote = crate::naming::parse_repo_input("o/r").unwrap();
         let mut m = ProjectMeta::new(
             Section::Reference,
-            Source { kind: SourceKind::Clone, remote: Some((&remote).into()), imported_from: None },
+            Source::new(SourceKind::Clone, Some((&remote).into()), None),
             vec!["cat".into()],
         );
         m.categories = vec!["cat".into()];

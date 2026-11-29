@@ -158,7 +158,7 @@ Tauri app sends exactly this string to JS; `AppError` serializes as it).
 
 | | `Paths::standard()` |
 | --- | --- |
-| settings | `%APPDATA%\io.hangar.desktop\settings.json` (`{ workspaces, lastWorkspace, githubClientId }`) |
+| settings | `%APPDATA%\io.hangar.desktop\settings.json` (`{ version, workspaces, lastWorkspace, githubClientId }`) |
 | git config | `%APPDATA%\io.hangar.desktop\git\config` |
 | GitHub token | credential store, service `io.hangar.desktop`, account `github-token` |
 | log | `%APPDATA%\io.hangar.desktop\hangar.log` (and `hangar.log.old`, `crash-report.txt`) |
@@ -189,6 +189,31 @@ Inside each workspace (all handled by the `workspace` and `meta` modules):
 `.hangar/workspace.json` (name, categories), `.hangar/index.json`, the section
 folders `Projects`, `Reference`, `.archive`, and per project
 `.hangar/project.json` (kept out of git through `.git/info/exclude`).
+
+### A newer and an older Hangar on the same files
+
+Someone can go back to an older Hangar, or run an old standalone exe, on files
+a newer one has saved. Three rules keep that safe (`meta.rs`):
+
+- **Every stored file has a format number**, its `version` (`settings.json`,
+  `workspace.json`, `index.json`, `project.json`; all are 1, and a file
+  without the field is 1). Each struct's `VERSION` is the format it writes and
+  the latest it reads.
+- **A new field is not a new format.** Every stored struct, at every level,
+  keeps the fields it doesn't know (`unknown`, a flattened map) and writes
+  them back. So add fields freely, as optional ones with a default, and an
+  older Hangar carries them through its own saves.
+- **A change an older Hangar would misread gets the next number**: a field
+  that changes meaning or type, or one that must not be ignored. A Hangar
+  that finds a higher number than it knows leaves that file as it is
+  (`meta::parse`, `Stored::Newer`) and says why (`meta::newer_format`): the
+  settings fall back to the defaults and refuse changes, a workspace doesn't
+  open, the index goes unread and unwritten, and a project shows as a folder
+  Hangar has nothing on, which can't be adopted, renamed or moved until
+  Hangar is updated.
+
+When raising a `VERSION`, the newer Hangar must still read the older format
+and convert it; nothing does that yet because nothing has changed format.
 
 A clone or an import is built in its section folder under the name
 `.hangar-incoming-<job id>` and renamed to the project's folder when it is

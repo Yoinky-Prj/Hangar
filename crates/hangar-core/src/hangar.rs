@@ -415,7 +415,7 @@ impl Hangar {
         }
         let mut m = ProjectMeta::new(
             args.section,
-            Source { kind: SourceKind::New, remote: None, imported_from: None },
+            Source::new(SourceKind::New, None, None),
             args.categories,
         );
         m.name = clean_name(Some(&args.name));
@@ -501,7 +501,7 @@ impl Hangar {
             None => {
                 let mut m = ProjectMeta::new(
                     args.section,
-                    Source { kind: SourceKind::Clone, remote: Some(remote), imported_from: None },
+                    Source::new(SourceKind::Clone, Some(remote), None),
                     args.categories,
                 );
                 m.name = display;
@@ -562,11 +562,7 @@ impl Hangar {
 
         let remote = detect_remote(&dest);
         let prev = remote.as_ref().and_then(|r| workspace::find_previous(&root, &r.key()));
-        let source = Source {
-            kind: SourceKind::Import,
-            remote: remote.as_ref().map(Into::into),
-            imported_from: Some(src.to_string_lossy().to_string()),
-        };
+        let source = Source::new(SourceKind::Import, remote.as_ref().map(Into::into), Some(src.to_string_lossy().to_string()));
         let display = clean_name(args.display_name.as_deref());
         let m = match prev {
             Some(mut p) => {
