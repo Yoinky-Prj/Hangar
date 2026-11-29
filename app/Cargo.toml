@@ -6,6 +6,12 @@ publish = false
 description = "Hangar: a workspace and project dashboard (Slint UI)"
 authors = ["Yoinky3000"]
 
+# The app is the library (`hangar::run`); the exe is a few lines that call it (README.md,
+# "Crate layout").
+[lib]
+name = "hangar"
+path = "src/lib.rs"
+
 [[bin]]
 name = "hangar"
 path = "src/main.rs"
@@ -44,7 +50,7 @@ live-preview = ["hangar-ui/live-preview"]
 
 [dependencies]
 slint = { workspace = true }
-# The generated UI (ui/), imported as `ui` (src/main.rs).
+# The generated UI (ui/), imported as `ui` (src/lib.rs).
 hangar-ui = { path = "ui" }
 # Hangar's backend (outside the workspace, but built into this target/).
 hangar-core = { path = "../crates/hangar-core" }

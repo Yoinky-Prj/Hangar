@@ -120,7 +120,9 @@ app/
     areas/<area>/           one folder per phase-1 area (api.slint = its interface)
     gallery/gallery.slint   GalleryWindow (--gallery)
   src/
-    main.rs                 startup (hangar-core's order), --gallery, renderer, identifier
+    lib.rs                  the app: `run` is startup (hangar-core's order), --gallery, renderer,
+                            identifier; `Extensions` are its optional parts (none yet)
+    main.rs                 hangar.exe: calls `hangar::run`
     instance.rs             single instance: the lock and the second-launch handoff
     windows.rs              the process's windows ("main", "w1"...), what a second launch opens
     legacy.rs               cleans up after the Tauri version (its WebView2 profile)
@@ -149,7 +151,7 @@ area code in the area folders, cross-area calls through `App` / `Ctx`.
 | **add-project** | `ui/areas/add-project/**` | `src/areas/add_project/**` | AddProjectDialog |
 | **settings** | `ui/areas/settings/**` | `src/areas/settings/**` | SettingsDialog (its About tab is the start area's `AboutTab`) |
 | **start** | `ui/areas/start/**` | `src/areas/start/**` | StartScreens, WorkspaceSwitcher, WorkspaceSetup, Update.tsx (button, dialog, AboutTab, notes), CloseGuard |
-| foundation | `ui/main.slint`, `theme.slint`, `kit/**`, `icons/**`, `api/**`, `shell/**`, `gallery/**` | `main.rs`, `instance.rs`, `windows.rs`, `ui/lib.rs`, `ui/build.rs`, `convert.rs`, `bridge.rs`, `jobs.rs`, `theme.rs`, `platform.rs`, `frame.rs`, `legacy.rs`, `drive.rs`, `shell/**`, `gallery.rs`, `build.rs` | App.tsx, common.tsx, Tooltips.tsx, TitleBar.tsx, Brand.tsx, the styles, src-tauri's shell |
+| foundation | `ui/main.slint`, `theme.slint`, `kit/**`, `icons/**`, `api/**`, `shell/**`, `gallery/**` | `lib.rs`, `main.rs`, `instance.rs`, `windows.rs`, `ui/lib.rs`, `ui/build.rs`, `convert.rs`, `bridge.rs`, `jobs.rs`, `theme.rs`, `platform.rs`, `frame.rs`, `legacy.rs`, `drive.rs`, `shell/**`, `gallery.rs`, `build.rs` | App.tsx, common.tsx, Tooltips.tsx, TitleBar.tsx, Brand.tsx, the styles, src-tauri's shell |
 
 - A new global: declare it in the area's `api.slint` and add it to that area's export line in
   `ui/main.slint`. Structs and enums need no export.
@@ -480,7 +482,7 @@ byte-identical).
 - A second launch (`src/instance.rs`): `--workspace <p>` focuses the window showing it, a
   plain launch the window used last, `--new-window` (and a workspace no window shows) opens a
   window; minimized windows are restored; `check_for_update_soon()` runs.
-- Startup order (main.rs): `updates::finish_update()` (`--after-update <pid>`: wait for the old
+- Startup order (`run` in lib.rs): `updates::finish_update()` (`--after-update <pid>`: wait for the old
   copy, delete `hangar.exe.old`), the single-instance check, the taskbar ID, the Tauri
   WebView2 profile cleanup (background thread, `src/legacy.rs`), long paths, jump list, update
   watch, then the first window.
