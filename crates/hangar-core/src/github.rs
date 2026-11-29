@@ -377,14 +377,16 @@ pub async fn account(client: &Client, st: &StoredToken) -> AppResult<Account> {
 /// pushed first.
 ///
 /// `/user/repos` is that list, but GitHub answers it from a copy of your access that can be
-/// about a minute old, so a repo created just now isn't in it yet. Measured with a new repo
-/// in an organization: 50 s behind, the same with another sort order, an extra query
-/// parameter or `Cache-Control: no-cache`, while the organization's own list had it within
-/// 2 s. So the newest repos of each of your organizations are asked for alongside, and the
-/// ones created in the last [`NEW_REPO_MINUTES`] that the list lacks go in front of it.
+/// about a minute old, so a repo created just now isn't in it yet. Measured with a new
+/// private repo, in an organization and in the account itself: 50-60 s behind, the same with
+/// another sort order, `affiliation=owner`, an extra query parameter or
+/// `Cache-Control: no-cache`. Two other questions had it within seconds: the organization's
+/// own list, and GraphQL's `viewer.repositories` for the account's (`/users/<you>/repos`
+/// never shows a private one). So those are asked alongside ([`newest_repos`]), and the repos
+/// created in the last [`NEW_REPO_MINUTES`] that the list lacks go in front of it.
 pub async fn list_repos(client: &Client, token: &str) -> AppResult<Vec<GhRepo>> {
     // Started first, to run while the list's pages load.
-    let newest = tokio::spawn(newest_org_repos(client.clone(), token.to_string()));
+    let newest = tokio::spawn(newest_repos(client.clone(), token.to_string()));
     let mut out = Vec::new();
     for page in 1..=30 {
         let path = format!(
@@ -404,18 +406,23 @@ pub async fn list_repos(client: &Client, token: &str) -> AppResult<Vec<GhRepo>> 
 /// about a minute when measured, with a wide margin.
 const NEW_REPO_MINUTES: i64 = 15;
 
-/// The 100 most recently created repos of each organization you belong to. Best effort:
-/// whatever can't be asked (no `read:org` on a personal token, an organization that doesn't
-/// let this sign-in in) is left out, and the list is then as fresh as GitHub's own.
-async fn newest_org_repos(client: Client, token: String) -> Vec<RepoResp> {
+/// The most recently created repos of your own account (30) and of each organization you
+/// belong to (100 each). Best effort: whatever can't be asked (no `read:org` on a personal
+/// token, an organization that doesn't let this sign-in in) is left out, and the list is
+/// then as fresh as GitHub's own.
+async fn newest_repos(client: Client, token: String) -> Vec<RepoResp> {
     async fn ask<T: serde::de::DeserializeOwned + Default>(client: &Client, token: &str, path: &str) -> T {
         match get(client, Some(token), path).send().await {
             Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
             _ => T::default(),
         }
     }
-    let orgs: Vec<OrgResp> = ask(&client, &token, "/user/orgs?per_page=100").await;
     let mut asks = tokio::task::JoinSet::new();
+    {
+        let (client, token) = (client.clone(), token.clone());
+        asks.spawn(async move { newest_own_repos(&client, &token).await });
+    }
+    let orgs: Vec<OrgResp> = ask(&client, &token, "/user/orgs?per_page=100").await;
     for org in orgs {
         let (client, token) = (client.clone(), token.clone());
         asks.spawn(async move {
@@ -428,6 +435,70 @@ async fn newest_org_repos(client: Client, token: String) -> Vec<RepoResp> {
         out.extend(repos.unwrap_or_default());
     }
     out
+}
+
+/// GraphQL: the REST API has no fresh list of the account's own repos that includes private
+/// ones (see [`list_repos`]).
+const NEWEST_OWN_REPOS: &str = "{ viewer { repositories(first: 30, ownerAffiliations: OWNER, \
+    orderBy: {field: CREATED_AT, direction: DESC}) { nodes { nameWithOwner name owner { login } \
+    isPrivate isFork isArchived description pushedAt createdAt url stargazerCount \
+    primaryLanguage { name } } } } }";
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GqlRepo {
+    name_with_owner: String,
+    name: String,
+    owner: OwnerResp,
+    is_private: bool,
+    is_fork: bool,
+    is_archived: bool,
+    description: Option<String>,
+    pushed_at: Option<String>,
+    created_at: Option<String>,
+    url: String,
+    stargazer_count: u64,
+    primary_language: Option<GqlLanguage>,
+}
+
+#[derive(Deserialize)]
+struct GqlLanguage {
+    name: String,
+}
+
+impl From<GqlRepo> for RepoResp {
+    fn from(r: GqlRepo) -> Self {
+        RepoResp {
+            full_name: r.name_with_owner,
+            name: r.name,
+            owner: r.owner,
+            private: r.is_private,
+            fork: r.is_fork,
+            archived: r.is_archived,
+            description: r.description,
+            pushed_at: r.pushed_at,
+            created_at: r.created_at,
+            html_url: r.url,
+            stargazers_count: r.stargazer_count,
+            language: r.primary_language.map(|l| l.name),
+        }
+    }
+}
+
+/// The repos in a [`NEWEST_OWN_REPOS`] answer; none if it is an error or not what was asked.
+fn parse_newest_own(body: &serde_json::Value) -> Vec<RepoResp> {
+    body.pointer("/data/viewer/repositories/nodes")
+        .and_then(|nodes| serde_json::from_value::<Vec<GqlRepo>>(nodes.clone()).ok())
+        .map(|nodes| nodes.into_iter().map(RepoResp::from).collect())
+        .unwrap_or_default()
+}
+
+async fn newest_own_repos(client: &Client, token: &str) -> Vec<RepoResp> {
+    let ask = client.post(format!("{API}/graphql")).bearer_auth(token).json(&serde_json::json!({ "query": NEWEST_OWN_REPOS }));
+    match ask.send().await {
+        Ok(r) if r.status().is_success() => r.json::<serde_json::Value>().await.map(|v| parse_newest_own(&v)).unwrap_or_default(),
+        _ => Vec::new(),
+    }
 }
 
 /// `list` with the repos of `fresh` in front that were created in the last
@@ -690,6 +761,38 @@ mod tests {
         // Old and not in the list: an organization's repo your membership doesn't give you.
         let fresh = vec![resp("org/someone-elses", "2026-11-20T09:00:00Z"), resp("org/no-date", "not a date")];
         assert_eq!(names(merge_new(list(), fresh, now)), ["org/app", "me/notes"]);
+    }
+
+    #[test]
+    fn reads_the_newest_own_repos_from_graphql() {
+        let answer = json!({ "data": { "viewer": { "repositories": { "nodes": [
+            {
+                "nameWithOwner": "me/fresh", "name": "fresh", "owner": { "login": "me" },
+                "isPrivate": true, "isFork": false, "isArchived": false, "description": null,
+                "pushedAt": null, "createdAt": "2026-11-26T11:59:00Z", "url": "https://github.com/me/fresh",
+                "stargazerCount": 0, "primaryLanguage": null
+            },
+            {
+                "nameWithOwner": "me/tool", "name": "tool", "owner": { "login": "me" },
+                "isPrivate": false, "isFork": true, "isArchived": true, "description": "A tool",
+                "pushedAt": "2026-11-20T08:00:00Z", "createdAt": "2026-11-01T08:00:00Z", "url": "https://github.com/me/tool",
+                "stargazerCount": 7, "primaryLanguage": { "name": "Rust" }
+            }
+        ] } } } });
+        let repos = parse_newest_own(&answer);
+        assert_eq!(repos.len(), 2);
+        // Only the one created a minute ago goes into the list, as any other new repo.
+        let list = merge_new(vec![repo("me/notes", 0)], repos, t0());
+        assert_eq!(list.iter().map(|r| r.full_name.as_str()).collect::<Vec<_>>(), ["me/fresh", "me/notes"]);
+        assert!(list[0].private && list[0].owner == "me" && list[0].html_url == "https://github.com/me/fresh");
+
+        let tool = GhRepo::from(parse_newest_own(&answer).remove(1));
+        assert!(tool.fork && tool.archived && !tool.private);
+        assert_eq!((tool.stars, tool.language.as_deref(), tool.description.as_deref()), (7, Some("Rust"), Some("A tool")));
+
+        // An error answer (a token without the scope, say) is no repos, not a failure.
+        assert!(parse_newest_own(&json!({ "data": null, "errors": [{ "message": "nope" }] })).is_empty());
+        assert!(parse_newest_own(&json!({ "message": "Bad credentials" })).is_empty());
     }
 
     #[test]
