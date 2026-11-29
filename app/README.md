@@ -320,7 +320,7 @@ does. Surfaces, the legacy aliases, borders, ink, accent, status colours (`-soft
 | `Toast`, `ToastStack` | `.toast`, `.toasts` | the window has the stack: call `App.toast(kind, text)` |
 | `Modal`, `ModalTabs`, `ModalBody`, `ModalFooter` | common.tsx `Modal`, `Tabs`, `.modal-*` | inherit `Modal` (`title`, `dialog-width`, `tall`, `locked`, `close`, `closing`, `handover`) and put the parts inside; tabs `tabs: [TabItem]`, `value`, `disabled`, `locked`; body `flush`, `locked`, `spacing` |
 | `ContextMenu` | common.tsx `ContextMenu` | `at-x` / `at-y` (window coordinates), `items: [MenuEntry]`, `closing`, `activated(id)`, `closed`, `escaped` (Escape closed it; before `closed`) |
-| `TextMenuLayer` | (none: Chromium's own menu) | the window has one: a right-click in a `TextField` / `SearchField` opens Cut / Copy / Paste / Select all through the `TextMenu` global |
+| `TextMenuLayer`, `TextMenuArea` | (none: Chromium's own menu) | the window has one layer: a right-click in a `TextField` / `SearchField` opens Cut / Copy / Paste / Select all through the `TextMenu` global. For a `TextInput` of your own, put a `TextMenuArea` around or under it: bind `anchor`, `cursor`, `has-text` (`read-only`, `secret`, `active`) and do what `act(action, from, to)` says |
 | `Popover` | the `.ws-pop` frame | `at-x` / `at-y`, `panel-width`, `anchor: Rect`, `closing`, `dismissed`, children |
 | `TooltipLayer`, `TipTrigger`, `TooltipBox` | Tooltips.tsx (`title=`) | widgets take `tooltip`; add a `TipTrigger` to your own elements |
 | `ComboList` | `.combo-list` | `items: [ComboItem]`, `current`, `pick(i)` |
@@ -452,8 +452,11 @@ byte-identical).
   `font-variant-numeric: tabular-nums` isn't available; password bullets are larger.
 - Text fields' right-click menu is the kit's own (Cut / Copy / Paste / Select all, in the
   look of the context menu), not Chromium's: no Undo, no spelling, and it closes at once
-  rather than animating out. The two text inputs that aren't kit fields (the project title
-  editor and the selectable text in Settings) have none.
+  rather than animating out. A text input outside the kit's fields gets it from a
+  `TextMenuArea` (the project title editor; the selectable text in Settings, which is
+  read-only and so offers Copy and Select all). The menu takes the focus while it is open:
+  an input that acts on losing the focus must wait for it to close (the title editor's
+  `left`).
 - Tab order is Slint's (no focus trap, as in React); a modal takes focus when it opens so
   Esc reaches it.
 - Wheel scrolling uses Chromium's 100 px a notch with a 120 ms ease, not Chromium's exact

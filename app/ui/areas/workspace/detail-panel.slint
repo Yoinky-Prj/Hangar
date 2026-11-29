@@ -6,7 +6,7 @@
 // Size note: Slint inlines a component at every use when it has @children or binds opacity /
 // visible / drop-shadow on its root, which multiplies the generated Rust. The pieces here
 // avoid both (cards are a CardBg behind a layout, sections a SecHead before their content).
-import { Theme, Ease, Mix, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, Pill, PillLink, Callout, CategoryToggle, Kbd, FocusRing, TipTrigger, Shadow } from "../../kit/kit.slint";
+import { Theme, Ease, Mix, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, Pill, PillLink, Callout, CategoryToggle, Kbd, FocusRing, TipTrigger, Shadow, TextMenuArea, TextMenu } from "../../kit/kit.slint";
 import { App } from "../../shell/app.slint";
 import { Category, SubmoduleInfo, StatusState, GitStatus, WorkspaceView, Section, SourceKind, ProjectEntry } from "../../api/types.slint";
 import { ListRow, WorkspaceApi, DetailView, CatToggle, SubItem, AttentionRow, ViewCounts, ViewKind } from "api.slint";
@@ -116,8 +116,34 @@ component TitleInput {
     in property <string> placeholder;
     out property <bool> has-focus: input.has-focus;
     callback key-pressed(KeyEvent) -> EventResult;
+    // The focus left the field for good: not to its own Cut / Copy / Paste menu, which takes
+    // the focus while it is open and gives it back after a pick or Escape.
+    callback left();
     public function unfocus() {
         input.clear-focus();
+    }
+    property <bool> focused: input.has-focus;
+    changed focused => {
+        if !self.focused && !TextMenu.open {
+            root.left();
+        }
+    }
+    // The menu closed: a moment later the focus is back here, or it went elsewhere.
+    property <bool> menu-open: TextMenu.open;
+    changed menu-open => {
+        if !self.menu-open {
+            settle.running = true;
+        }
+    }
+    settle := Timer {
+        interval: 60ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            if !input.has-focus {
+                root.left();
+            }
+        }
     }
     height: 30px;
     forward-focus: input;
@@ -134,10 +160,27 @@ component TitleInput {
         background: Theme.bg-surface;
         animate border-color { duration: ta.has-hover ? 0ms : Theme.dur-fast; easing: Ease.out; }
     }
-    ta := TouchArea {
+    // Under the input: its right-click opens the Cut / Copy / Paste menu.
+    ta := TextMenuArea {
         mouse-cursor: MouseCursor.text;
+        anchor: input.anchor-position-byte-offset;
+        cursor: input.cursor-position-byte-offset;
+        has-text: root.text != "";
         clicked => {
             input.focus();
+        }
+        act(action, from, to) => {
+            input.focus();
+            input.set-selection-offsets(from, to);
+            if action == "cut" {
+                input.cut();
+            } else if action == "copy" {
+                input.copy();
+            } else if action == "paste" {
+                input.paste();
+            } else if action == "select-all" {
+                input.select-all();
+            }
         }
     }
     Rectangle {
@@ -214,11 +257,8 @@ component EditableTitle {
         init => {
             self.focus();
         }
-        property <bool> focused: self.has-focus;
-        changed focused => {
-            if !self.focused {
-                root.commit();
-            }
+        left => {
+            root.commit();
         }
         key-pressed(e) => {
             if e.text == Key.Return {

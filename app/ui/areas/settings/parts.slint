@@ -1,6 +1,6 @@
 // Pieces the settings tabs share: the pane head, hints (plain and with inline .mono / <b>),
 // text with a CSS line box and the tool row (the colour swatch is in color-picker.slint).
-import { Theme, Mix, Icons, Icon, Pill } from "../../kit/kit.slint";
+import { Theme, Mix, Icons, Icon, Pill, TextMenuArea } from "../../kit/kit.slint";
 import { Tool } from "../../api/types.slint";
 import { SettingsApi, RichWord } from "api.slint";
 
@@ -154,6 +154,26 @@ export component SelectableText {
     in property <float> lh: 1.45;
     in property <length> letter-spacing;
     property <length> natural: input.font-metrics.ascent - input.font-metrics.descent;
+    // Under the text: its right-click opens the menu (Copy and Select all; it is read-only).
+    TextMenuArea {
+        mouse-cursor: MouseCursor.text;
+        anchor: input.anchor-position-byte-offset;
+        cursor: input.cursor-position-byte-offset;
+        has-text: root.text != "";
+        read-only: true;
+        act(action, from, to) => {
+            // Escape leaves the focus where it is: there is nothing to type here.
+            if action != "" {
+                input.focus();
+                input.set-selection-offsets(from, to);
+                if action == "copy" {
+                    input.copy();
+                } else if action == "select-all" {
+                    input.select-all();
+                }
+            }
+        }
+    }
     VerticalLayout {
         input := TextInput {
             text: root.text;

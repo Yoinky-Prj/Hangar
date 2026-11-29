@@ -6,9 +6,76 @@ import { Icon } from "icon.slint";
 import { Icons } from "icons.slint";
 import { Glide } from "motion.slint";
 
+// A TouchArea that opens the text menu (TextMenu; the window's TextMenuLayer draws it) on a
+// right-click, for one TextInput. Put it around the input, or under it, never over it: the
+// input takes what it handles (the left button) and leaves the right button to this. Bind
+// the input's state to it and do what `act` says:
+//   area := TextMenuArea {
+//       anchor: input.anchor-position-byte-offset; cursor: input.cursor-position-byte-offset;
+//       has-text: input.text != "";
+//       act(action, from, to) => {
+//           input.focus(); input.set-selection-offsets(from, to);
+//           if action == "cut" { input.cut(); } else if action == "copy" { input.copy(); }
+//           else if action == "paste" { input.paste(); } else if action == "select-all" { input.select-all(); }
+//       }
+//       input := TextInput { }
+//   }
+export component TextMenuArea inherits TouchArea {
+    // The input's selection ends (byte offsets), and whether it has any text.
+    in property <int> anchor;
+    in property <int> cursor;
+    in property <bool> has-text;
+    // No Cut or Paste.
+    in property <bool> read-only;
+    // A password: never copied out, so no Cut or Copy.
+    in property <bool> secret;
+    // No menu at all while false (a disabled field).
+    in property <bool> active: true;
+    // An item was picked ("cut" | "copy" | "paste" | "select-all"), or Escape closed the menu
+    // (""): give the input the focus and its selection back (`from`..`to`: the menu took the
+    // focus), then do it.
+    callback act(string, int, int);
+    // This area's number in TextMenu.target (0: it never asked), and the selection the input
+    // had when it asked.
+    property <int> number;
+    property <int> sel-from;
+    property <int> sel-to;
+    // On release, as Windows does: the press that closes an open menu comes first.
+    pointer-event(e) => {
+        if root.active && e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+            if root.number == 0 {
+                TextMenu.last-number += 1;
+                root.number = TextMenu.last-number;
+            }
+            root.sel-from = min(root.anchor, root.cursor);
+            root.sel-to = max(root.anchor, root.cursor);
+            TextMenu.target = root.number;
+            TextMenu.can-cut = root.sel-to > root.sel-from && !root.read-only && !root.secret;
+            TextMenu.can-copy = root.sel-to > root.sel-from && !root.secret;
+            TextMenu.can-paste = !root.read-only;
+            TextMenu.can-select-all = root.has-text;
+            TextMenu.at-x = self.absolute-position.x + self.mouse-x;
+            TextMenu.at-y = self.absolute-position.y + self.mouse-y;
+            TextMenu.open = true;
+        }
+    }
+    property <int> picked: TextMenu.picked;
+    changed picked => {
+        if root.number != 0 && TextMenu.target == root.number {
+            root.act(TextMenu.action, root.sel-from, root.sel-to);
+        }
+    }
+    property <int> escaped: TextMenu.escaped;
+    changed escaped => {
+        if root.number != 0 && TextMenu.target == root.number {
+            root.act("", root.sel-from, root.sel-to);
+        }
+    }
+}
+
 // The editable text of a field: a single-line TextInput that scrolls to keep the caret in
 // view (the logic of Slint's own LineEditBase), with a placeholder. A right-click opens the
-// Cut / Copy / Paste menu (TextMenu; the window's TextMenuLayer draws it).
+// Cut / Copy / Paste menu (TextMenuArea).
 component FieldText inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
@@ -31,55 +98,6 @@ component FieldText inherits Rectangle {
     public function unfocus() {
         input.clear-focus();
     }
-    // This field's number in TextMenu.target (0: it never asked), and the selection it had
-    // when it asked: the menu takes the focus, so the selection is put back before acting.
-    property <int> number;
-    property <int> sel-from;
-    property <int> sel-to;
-    property <bool> secret: root.input-type == InputType.password;
-    function ask-menu(x: length, y: length) {
-        if !root.enabled {
-            return;
-        }
-        if root.number == 0 {
-            TextMenu.last-number += 1;
-            root.number = TextMenu.last-number;
-        }
-        root.sel-from = min(input.anchor-position-byte-offset, input.cursor-position-byte-offset);
-        root.sel-to = max(input.anchor-position-byte-offset, input.cursor-position-byte-offset);
-        TextMenu.target = root.number;
-        // A password is never copied out.
-        TextMenu.can-cut = root.sel-to > root.sel-from && !root.read-only && !root.secret;
-        TextMenu.can-copy = root.sel-to > root.sel-from && !root.secret;
-        TextMenu.can-paste = !root.read-only;
-        TextMenu.can-select-all = root.text != "";
-        TextMenu.at-x = x;
-        TextMenu.at-y = y;
-        TextMenu.open = true;
-    }
-    property <int> picked: TextMenu.picked;
-    changed picked => {
-        if root.number != 0 && TextMenu.target == root.number {
-            input.focus();
-            input.set-selection-offsets(root.sel-from, root.sel-to);
-            if TextMenu.action == "cut" {
-                input.cut();
-            } else if TextMenu.action == "copy" {
-                input.copy();
-            } else if TextMenu.action == "paste" {
-                input.paste();
-            } else if TextMenu.action == "select-all" {
-                input.select-all();
-            }
-        }
-    }
-    property <int> escaped: TextMenu.escaped;
-    changed escaped => {
-        if root.number != 0 && TextMenu.target == root.number {
-            input.focus();
-            input.set-selection-offsets(root.sel-from, root.sel-to);
-        }
-    }
     min-width: 1px;
     clip: true;
     forward-focus: input;
@@ -96,17 +114,28 @@ component FieldText inherits Rectangle {
         overflow: elide;
         accessible-role: AccessibleRole.none;
     }
-    // Around the input, not over it: the TextInput takes what it handles (the left button) and
-    // leaves the right button to this.
-    menu-ta := TouchArea {
+    menu-ta := TextMenuArea {
         mouse-cursor: root.enabled ? MouseCursor.text : MouseCursor.not-allowed;
+        active: root.enabled;
+        anchor: input.anchor-position-byte-offset;
+        cursor: input.cursor-position-byte-offset;
+        has-text: root.text != "";
+        read-only: root.read-only;
+        secret: root.input-type == InputType.password;
         clicked => {
             input.focus();
         }
-        // On release, as Windows does: the press that closes an open menu comes first.
-        pointer-event(e) => {
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.ask-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+        act(action, from, to) => {
+            input.focus();
+            input.set-selection-offsets(from, to);
+            if action == "cut" {
+                input.cut();
+            } else if action == "copy" {
+                input.copy();
+            } else if action == "paste" {
+                input.paste();
+            } else if action == "select-all" {
+                input.select-all();
             }
         }
         input := TextInput {
