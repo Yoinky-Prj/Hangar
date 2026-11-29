@@ -1,0 +1,39 @@
+name: Build
+
+# Every push to main, and every pull request, builds Hangar for Windows (the Slint app, app/):
+# a check that it builds.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # A newer push makes an older one's build pointless.
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # app/ is a Cargo workspace (the app and its generated UI, app/ui); it builds
+          # crates/hangar-core as a path dependency into the same app/target.
+          workspaces: app -> target
+          # A pull request's run can restore main's cache but shouldn't add its own.
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: Build
+        run: cargo build --release --manifest-path app/Cargo.toml

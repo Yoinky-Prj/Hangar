@@ -61,7 +61,7 @@ Without `HANGAR_IDENTIFIER` a release build is Hangar itself: the installed copy
 sign-in and window (with Hangar running, starting it again just brings that window forward).
 `cargo run` makes a debug build, which always keeps its own settings. `app/README.md` has the
 details, and `packaging/README.md` how the installer is built (`packaging/build-release.ps1`,
-NSIS 3); releases are built by `.github/workflows/release.yml`.
+NSIS 3). `.github/workflows/build.yml` builds every push to main and every pull request.
 
 ## License
 

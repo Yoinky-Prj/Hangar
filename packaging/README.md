@@ -4,13 +4,13 @@ The release pipeline for the native (Slint) `hangar.exe`. It is a drop-in
 replacement for what `tauri build --bundles nsis` produces today: copies
 installed by the Tauri installer update into the Slint version through their
 own in-app updater, and uninstall cleanly afterwards. Since the cut-over
-`.github/workflows/release.yml` runs it for every published release.
+every published release is made with it.
 
 | File | What it is |
 | --- | --- |
 | `installer.nsi`, `utils.nsh` | The NSIS installer for a plain exe, adapted from Tauri's template |
 | `build-release.ps1` | exe + version -> the three release assets |
-| `../.github/workflows/release.yml` | builds `app/` on every push to main; for a published release, the three assets |
+| `../.github/workflows/build.yml` | builds `app/` on every push to main and every pull request |
 | `test/test-installer.ps1` | Install / update / uninstall tests under a test identity |
 
 ## Building the release assets
@@ -28,8 +28,9 @@ writes to `packaging/out/` (ignored by git), with today's names and format:
   `https://github.com/<repo>/releases/download/v1.2.3/Hangar_1.2.3_x64-setup.exe`
   and `size` the installer's size in bytes.
 
-Options: `-OutDir`, `-Tag` (default `v<version>`), `-Repository` (default
-`$env:GITHUB_REPOSITORY`, else `Yoinky-Prj/Hangar`), `-Notes`, `-PublishedAt`
+Options: `-OutDir`, `-Tag` (default `v<version>`), `-Repository` (the
+repository whose release holds the installer, for `latest.json`'s `url`;
+default `$env:GITHUB_REPOSITORY`, else `Yoinky-Prj/Hangar`), `-Notes`, `-PublishedAt`
 (default now, UTC), `-DownloadBaseUrl` (a local server instead of the release),
 `-Icon` (default `app/assets/app-icon.ico`),
 `-Makensis`. `-ProductName`, `-Publisher`, `-Identifier` and `-StartMenuFolder`
@@ -57,10 +58,10 @@ Tauri's `nsis_tauri_utils.dll` removed). `build-release.ps1` looks for
    machine that is where it is, under `Claude_pzs8sxrjxfjjc`;
 4. `makensis` on PATH, then `Program Files (x86)\NSIS`.
 
-CI downloads the exact zip Tauri's bundler uses
+The release build downloads the exact zip Tauri's bundler uses
 (`tauri-apps/binary-releases`, `nsis-3.13.zip`, SHA-1
 `DB14F8AF2EA346B786C6AE19343F61AAF5E09B8E`, the hash pinned in
-tauri-bundler 2.10.6) and checks it; see `.github/workflows/release.yml`.
+tauri-bundler 2.10.6) and checks it.
 
 ## How an existing install upgrades
 
@@ -251,8 +252,8 @@ Store writes through.
 
 ## The first Slint release
 
-1. `.github/workflows/release.yml` is the former `release-slint.yml.draft`
-   (done at the cut-over).
+1. The release workflow became the former `release-slint.yml.draft` (done at
+   the cut-over).
 2. Publish the first Slint release as usual. Installed Tauri copies find it
    through `latest.json` and update with their own code, which is the code
    already shipped: the installer must keep working with exactly `/S /UPDATE`
