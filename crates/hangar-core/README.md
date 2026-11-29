@@ -40,10 +40,11 @@ snake_case form of the camelCase keys in `api.ts`). The modules underneath
 ### Startup, in this order
 
 ```rust
-use hangar_core::{jumplist, launch, updates, Hangar, Paths};
+use hangar_core::{jumplist, launch, logfile, updates, Hangar, Paths};
 use std::sync::Arc;
 
-updates::finish_update();          // first: finishes an update that just ran (--after-update <pid>)
+logfile::init(&Paths::standard(), APP_VERSION);   // first: the log file, and every panic written to it
+updates::finish_update();          // then: finishes an update that just ran (--after-update <pid>)
 jumplist::init_process();          // before any window exists: Hangar's taskbar app ID
 let events: Arc<dyn hangar_core::EventSink> = Arc::new(|e: hangar_core::Event| { /* to the UI */ });
 let hangar = Arc::new(Hangar::new(Paths::standard(), APP_VERSION, events));  // touches nothing on disk
@@ -160,6 +161,16 @@ Tauri app sends exactly this string to JS; `AppError` serializes as it).
 | settings | `%APPDATA%\io.hangar.desktop\settings.json` (`{ workspaces, lastWorkspace, githubClientId }`) |
 | git config | `%APPDATA%\io.hangar.desktop\git\config` |
 | GitHub token | credential store, service `io.hangar.desktop`, account `github-token` |
+| log | `%APPDATA%\io.hangar.desktop\hangar.log` (and `hangar.log.old`, `crash-report.txt`) |
+
+The log (`logfile`) is for what goes wrong where nobody is looking: a release
+build has no console, and a panic ends it at once. `logfile::init` installs a
+panic hook that writes the message, the place and the version; `logfile::note`
+adds a line for a failure that has no window to show it in (the jump list, the
+hourly update check); `logfile::take_crash` returns the last panic's entry
+once, so the next start can say so. The file starts over at 256 KB, keeping
+the old one. A crash outside Rust (inside libgit2) or a stack overflow doesn't
+run the hook and leaves nothing.
 
 `Paths::standard()` equals the Tauri app's `app_config_dir()`
 (`dirs::config_dir()` + identifier, same `dirs` crate), so the installed Tauri

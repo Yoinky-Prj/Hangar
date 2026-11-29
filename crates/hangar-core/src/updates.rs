@@ -185,9 +185,12 @@ impl Updater {
         let me = self.clone();
         std::thread::spawn(move || {
             let mut told: Option<UpdateInfo> = None;
+            // The failure logged last: an hour offline is one line, not six.
+            let mut failed: Option<String> = None;
             loop {
                 let wait = match rt.block_on(me.check()) {
                     Ok(found) => {
+                        failed = None;
                         if let Some(found) = found {
                             if told.as_ref() != Some(&found) {
                                 events.emit(Event::UpdateAvailable(found.clone()));
@@ -197,7 +200,11 @@ impl Updater {
                         RECHECK
                     }
                     Err(e) => {
-                        eprintln!("{e}");
+                        let e = e.to_string();
+                        if failed.as_deref() != Some(e.as_str()) {
+                            crate::logfile::note(format!("Couldn't check for updates: {e}"));
+                            failed = Some(e);
+                        }
                         RETRY
                     }
                 };

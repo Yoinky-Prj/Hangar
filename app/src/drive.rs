@@ -8,6 +8,7 @@
 //!   type TEXT | key esc|enter|tab|backspace|down|up|left|right|space|f5|ctrl+f|ctrl+n|ctrl+a
 //!   theme light|dark | motion on|off | add TAB (App.open-add-project) | settings TAB
 //!   size W H | close | snap PATH (the window's pixels as a 32-bit BMP)
+//!   panic [TEXT] (panics on the UI thread: the log file gets it, the next start says so)
 //!   snapat MS PATH (a snap MS milliseconds later, while the event loop runs: mid-animation;
 //!     PATH.ms gets the milliseconds that really passed)
 //!   at MS LINE (LINE runs MS milliseconds later, while the event loop runs: a key repeat)
@@ -272,6 +273,8 @@ fn run(app: &ui::AppWindow, line: &str) -> Result<(), String> {
                 }
             });
         }
+        // A panic on the UI thread, to see what hangar-core's logfile.rs keeps of one.
+        "panic" => panic!("{}", if rest.is_empty() { "asked for by HANGAR_DRIVE" } else { rest }),
         // The title bar's x (goes through the close guard while jobs run).
         "close" => app.global::<ui::App>().invoke_close_window(),
         "size" => {

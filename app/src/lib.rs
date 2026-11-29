@@ -73,7 +73,19 @@ pub struct Extensions {}
 ///
 /// What only an exe can carry stays outside: the `windows_subsystem` attribute (src/main.rs),
 /// and the icon and version resource (build.rs).
-pub fn run(_extensions: Extensions) -> Result<(), slint::PlatformError> {
+pub fn run(extensions: Extensions) -> Result<(), slint::PlatformError> {
+    let (id, standard) = identifier();
+    // Before anything else: the log file, and every panic written to it. A release build has
+    // no console, and a panic ends it at once.
+    hangar_core::logfile::init(&Paths::for_identifier(&id), env!("CARGO_PKG_VERSION"));
+    let result = start(extensions, id, standard);
+    if let Err(e) = &result {
+        hangar_core::logfile::note(format!("Hangar stopped: {e}"));
+    }
+    result
+}
+
+fn start(_extensions: Extensions, id: String, standard: bool) -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
     // First: finish an update that just ran (--after-update <pid>): wait for the old copy,
@@ -103,7 +115,6 @@ pub fn run(_extensions: Extensions) -> Result<(), slint::PlatformError> {
         return gallery::run(which);
     }
 
-    let (id, standard) = identifier();
     // A second launch hands its arguments to the running copy and exits here.
     let instance = instance::acquire(&id, |argv, _cwd| windows::second_launch(argv));
 

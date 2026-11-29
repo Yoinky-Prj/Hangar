@@ -83,6 +83,15 @@ pub fn open(label: &str, intent: Intent) -> Result<(), slint::PlatformError> {
     #[cfg(any(debug_assertions, feature = "drive"))]
     crate::drive::install(&ctx);
     crate::shell::boot(&ctx);
+    // The previous run ended in a panic: say so once, in the first window of this one.
+    if label == "main" && hangar_core::logfile::take_crash().is_some() {
+        let mut log = hangar_core::logfile::path().map(|p| p.display().to_string()).unwrap_or_default();
+        // Shorter, and still a path Explorer's address bar takes.
+        if let Some(rest) = std::env::var("APPDATA").ok().filter(|a| !a.is_empty()).and_then(|a| log.strip_prefix(&a).map(String::from)) {
+            log = format!("%APPDATA%{rest}");
+        }
+        ctx.toast(crate::shell::ToastKind::Error, format!("Hangar closed unexpectedly last time. What happened is in {log}"));
+    }
     app.show()?;
     p.windows.focused(label);
     OPEN.with(|o| o.borrow_mut().push(Open { label: label.to_string(), app, ctx }));
@@ -135,7 +144,7 @@ pub fn second_launch(argv: Vec<String>) {
     }
     let label = p.windows.next_label();
     if let Err(e) = open(&label, Intent::from_launch(launch)) {
-        eprintln!("Couldn't open a window: {e}");
+        hangar_core::logfile::note(format!("Couldn't open a window: {e}"));
     }
 }
 

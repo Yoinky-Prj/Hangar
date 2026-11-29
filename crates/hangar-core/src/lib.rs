@@ -16,6 +16,7 @@ mod hangar;
 pub mod importer;
 pub mod jumplist;
 pub mod launch;
+pub mod logfile;
 pub mod meta;
 pub mod naming;
 pub mod paths;

@@ -28,7 +28,7 @@ pub fn init_process() {
 pub fn tag_window(hwnd: isize) {
     #[cfg(windows)]
     if let Err(e) = unsafe { imp::tag(windows::Win32::Foundation::HWND(hwnd as *mut core::ffi::c_void)) } {
-        eprintln!("Couldn't set the window's taskbar identity: {e}");
+        crate::logfile::note(format!("Couldn't set the window's taskbar identity: {e}"));
     }
     #[cfg(not(windows))]
     let _ = hwnd;
@@ -66,7 +66,7 @@ pub fn refresh(paths: Vec<String>) {
         }
         match imp::write(&items) {
             Ok(()) => *last = Some(items),
-            Err(e) => eprintln!("Couldn't update the jump list: {e}"),
+            Err(e) => crate::logfile::note(format!("Couldn't update the jump list: {e}")),
         }
     });
     #[cfg(not(windows))]
@@ -118,7 +118,7 @@ mod imp {
             let co = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             for p in &links {
                 if let Err(e) = repoint(p, &exe) {
-                    eprintln!("Couldn't check the shortcut {}: {e}", p.display());
+                    crate::logfile::note(format!("Couldn't check the shortcut {}: {e}", p.display()));
                 }
             }
             if co.is_ok() {

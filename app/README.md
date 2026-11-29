@@ -214,7 +214,7 @@ precomputed.
 
 Debug-only switches (release builds ignore them): `HANGAR_DRIVE=<folder>` (src/drive.rs:
 clicks, keys, `snap` / `snapat`, `at MS LINE`, `heap` (the process heap's allocated / committed
-bytes), per window; also in a release build made with `--features drive`, for measuring without
+bytes), `panic` (a panic on the UI thread, to see what the log file keeps), per window; also in a release build made with `--features drive`, for measuring without
 desktop input), `HANGAR_FAKE_GITHUB=1` (add-project's signed-in state without GitHub; also in
 `--features drive` builds, with `HANGAR_FAKE_GITHUB_REPOS=<n>` more repos and
 `HANGAR_FAKE_AVATAR=<url>`) and `HANGAR_PICK_FOLDER=<path>` (add-project), `HANGAR_SETTINGS=<tab>[,state...]` (settings/preview.rs), `HANGAR_TEST_*`
@@ -482,7 +482,9 @@ byte-identical).
 - A second launch (`src/instance.rs`): `--workspace <p>` focuses the window showing it, a
   plain launch the window used last, `--new-window` (and a workspace no window shows) opens a
   window; minimized windows are restored; `check_for_update_soon()` runs.
-- Startup order (`run` in lib.rs): `updates::finish_update()` (`--after-update <pid>`: wait for the old
+- Startup order (`run` in lib.rs): the log file and its panic hook (hangar-core `logfile::init`;
+  after a panic the next start's first window says where the log is),
+  `updates::finish_update()` (`--after-update <pid>`: wait for the old
   copy, delete `hangar.exe.old`), the single-instance check, the taskbar ID, the Tauri
   WebView2 profile cleanup (background thread, `src/legacy.rs`), long paths, jump list, update
   watch, then the first window.

@@ -98,7 +98,7 @@ fn forward(class: &[u16], title: &[u16]) {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
         if hwnd.is_null() {
-            eprintln!("Hangar is already running, but its window for a second launch wasn't found.");
+            hangar_core::logfile::note("Hangar is already running, but its window for a second launch wasn't found.");
             return;
         }
         let mut pid = 0;
@@ -115,7 +115,7 @@ fn forward(class: &[u16], title: &[u16]) {
         let cds = COPYDATASTRUCT { dwData: DATA_NUL, cbData: bytes.len() as u32, lpData: bytes.as_ptr() as *mut _ };
         let sent = SendMessageTimeoutW(hwnd, WM_COPYDATA, 0, &cds as *const _ as isize, SMTO_NORMAL, FORWARD_TIMEOUT_MS, std::ptr::null_mut());
         if sent == 0 {
-            eprintln!("Couldn't hand the arguments to the running Hangar within {FORWARD_TIMEOUT_MS} ms.");
+            hangar_core::logfile::note(format!("Couldn't hand the arguments to the running Hangar within {FORWARD_TIMEOUT_MS} ms."));
         }
     }
 }
