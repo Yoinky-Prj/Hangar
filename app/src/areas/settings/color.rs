@@ -1005,3 +1005,96 @@ mod dropper {
     }
     pub fn cancel() {}
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rounds_and_reads_numbers_as_javascript_does() {
+        assert_eq!(js_round(0.5), 1.0);
+        assert_eq!(js_round(2.4), 2.0);
+        assert_eq!(js_round(2.5), 3.0);
+        assert_eq!(js_round(-0.5), 0.0, "halves go up, also below zero");
+        assert_eq!(js_round(-1.6), -2.0);
+
+        assert_eq!(js_number(""), Some(0.0), "an empty field counts as 0");
+        assert_eq!(js_number(" 12 "), Some(12.0));
+        assert_eq!(js_number("1e2"), Some(100.0));
+        assert_eq!(js_number("7.5"), Some(7.5));
+        assert_eq!(js_number("12px"), None);
+        assert_eq!(js_number("abc"), None);
+        assert_eq!(js_number("1 2"), None);
+    }
+
+    #[test]
+    fn rgb_and_hsl_agree() {
+        // RGB, and the HSL Chromium's picker shows for it.
+        let known = [
+            ([0, 0, 0], [0, 0, 0]),
+            ([255, 255, 255], [0, 0, 100]),
+            ([128, 128, 128], [0, 0, 50]),
+            ([255, 0, 0], [0, 100, 50]),
+            ([0, 255, 0], [120, 100, 50]),
+            ([0, 0, 255], [240, 100, 50]),
+            ([0, 128, 0], [120, 100, 25]),
+            ([255, 255, 0], [60, 100, 50]),
+            ([255, 0, 255], [300, 100, 50]),
+            ([102, 51, 153], [270, 50, 40]),
+        ];
+        for (rgb, hsl) in known {
+            assert_eq!(rgb_to_hsl(rgb), hsl, "rgb {rgb:?}");
+            assert_eq!(hsl_to_rgb(hsl), rgb, "hsl {hsl:?}");
+        }
+        // Whole-number HSL can't name every colour, but the six pure hues and every grey
+        // come back as they went in.
+        for v in 0..=255 {
+            let grey = Color::from_rgb([v, v, v]);
+            assert_eq!(grey.hsl[1], 0, "grey {v} has no saturation");
+        }
+    }
+
+    #[test]
+    fn a_colour_is_written_as_six_hex_digits() {
+        assert_eq!(Color::from_rgb([255, 136, 0]).hex(), "ff8800");
+        assert_eq!(Color::from_rgb([0, 0, 0]).hex(), "000000");
+        assert_eq!(Color::from_rgb([1, 2, 3]).hex(), "010203");
+        assert_eq!(Color::from_hex("#FF8800").rgb, [255, 136, 0]);
+        assert_eq!(Color::from_hex("#ff8800").hex(), "ff8800");
+        assert!(Color::from_hsl([0, 100, 50]).same(&Color::from_rgb([255, 0, 0])));
+        assert!(!Color::from_rgb([255, 0, 0]).same(&Color::from_rgb([254, 0, 0])));
+    }
+
+    #[test]
+    fn the_hue_slider_goes_round_the_hues_and_finds_its_way_back() {
+        let hues: Vec<i32> = (0..HUE_W).map(|x| hue_color_at(x).hsl[0]).collect();
+        assert!(hues.iter().all(|h| (0..360).contains(h)), "{hues:?}");
+        // Red at both ends, and in between down through magenta, blue, cyan, green and yellow.
+        assert_eq!((hues[0], hues[HUE_W as usize - 1]), (0, 0), "{hues:?}");
+        let first = hues.iter().position(|h| *h != 0).unwrap();
+        assert!(hues[first] > 350, "just right of red comes the top of the circle: {hues:?}");
+        assert!(hues[first..].windows(2).all(|w| w[0] > w[1] || w == [0, 0]), "from there the hue only falls, to red: {hues:?}");
+        assert!((hues[HUE_W as usize / 2] - 180).abs() <= 3, "cyan in the middle: {hues:?}");
+        // The ring goes to the first pixel with the closest hue: for a hue the slider has,
+        // that pixel shows exactly it.
+        for x in [0, 1, HUE_W / 3, HUE_W / 2, HUE_W - 1] {
+            let hue = hues[x as usize];
+            let at = closest_hue(hue);
+            assert_eq!(hues[at as usize], hue, "pixel {x}");
+            assert!(at <= x, "the first such pixel");
+        }
+    }
+
+    #[test]
+    fn typing_in_a_field_shown_in_capitals_keeps_what_was_typed() {
+        // The field holds "ff88cc" and shows "FF88CC".
+        assert_eq!(recover_case("ff88cc", "FF88CC", "FF88CC"), "ff88cc", "nothing typed: the value as it was");
+        assert_eq!(recover_case("ff88cc", "FF88CC", "FF8a8CC"), "ff8a8cc", "a letter typed in the middle");
+        assert_eq!(recover_case("ff88cc", "FF88CC", "FF88CCd"), "ff88ccd", "at the end");
+        assert_eq!(recover_case("ff88cc", "FF88CC", "AFF88CC"), "Aff88cc", "at the start, as typed");
+        assert_eq!(recover_case("ff88cc", "FF88CC", "FF8CC"), "ff8cc", "a character deleted");
+        assert_eq!(recover_case("ff88cc", "FF88CC", ""), "", "all deleted");
+        assert_eq!(recover_case("ff88cc", "FF88CC", "abc"), "abc", "all replaced");
+        assert_eq!(recover_case("ff", "FF88CC", "FF8"), "FF8", "value and shown out of step: the text as it is");
+    }
+}

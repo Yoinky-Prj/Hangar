@@ -969,3 +969,56 @@ pub fn install(ctx: &Rc<Ctx>) {
     on!(on_cancel_job, |d| d.cancel_job());
     on!(on_open_settings, |d, tab| d.open_settings(&tab));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn progress(stage: &str, current: u64, total: u64, bytes: u64, detail: Option<&str>) -> core::git::JobProgress {
+        core::git::JobProgress { stage: stage.into(), current, total, bytes, detail: detail.map(String::from) }
+    }
+
+    #[test]
+    fn counts_are_grouped_in_threes() {
+        assert_eq!(group(0), "0");
+        assert_eq!(group(999), "999");
+        assert_eq!(group(1000), "1,000");
+        assert_eq!(group(12345), "12,345");
+        assert_eq!(group(1234567), "1,234,567");
+    }
+
+    #[test]
+    fn a_job_says_what_it_is_doing() {
+        assert_eq!(progress_label(&progress("receiving", 1200, 3400, 2 * 1024 * 1024, None)), "Downloading objects 1,200 / 3,400 · 2.0 MB");
+        assert_eq!(
+            progress_label(&progress("receiving", 5, 10, 512, Some("libs/engine"))),
+            "Downloading objects 5 / 10 · 512 B (libs/engine)",
+            "a submodule's download names it"
+        );
+        assert_eq!(progress_label(&progress("receiving", 0, 0, 0, Some(""))), "Downloading objects · 0 B", "no total yet, and an empty detail adds nothing");
+        assert_eq!(progress_label(&progress("resolving", 10, 20, 0, None)), "Resolving deltas 10 / 20");
+        assert_eq!(progress_label(&progress("checkout", 3, 4, 0, Some("ignored"))), "Checking out files 3 / 4");
+        assert_eq!(progress_label(&progress("submodule", 0, 0, 0, Some("libs/engine"))), "Submodule libs/engine");
+        assert_eq!(progress_label(&progress("connecting", 0, 0, 0, None)), "Asking the remote for its default branch…");
+        assert_eq!(progress_label(&progress("copying", 1, 2000, 15 * 1024, None)), "Copying files 1 / 2,000 · 15 KB");
+        assert_eq!(progress_label(&progress("something new", 1, 2, 3, None)), "something new", "an unknown stage shows as it came");
+    }
+
+    #[test]
+    fn the_progress_bar_runs_from_nothing_to_full() {
+        assert_eq!(progress_value(&progress("receiving", 0, 0, 0, None)), -1.0, "no total: the bar only shows that something runs");
+        assert_eq!(progress_value(&progress("receiving", 0, 3, 0, None)), 0.0);
+        assert_eq!(progress_value(&progress("receiving", 1, 3, 0, None)), 0.33);
+        assert_eq!(progress_value(&progress("receiving", 3, 3, 0, None)), 1.0);
+        assert_eq!(progress_value(&progress("receiving", 7, 3, 0, None)), 1.0, "never past full");
+    }
+
+    #[test]
+    fn a_repo_is_the_same_whatever_the_capitals() {
+        assert_eq!(remote_key("GitHub.com", "Yoinky-Prj", "Hangar"), remote_key("github.com", "yoinky-prj", "hangar"));
+        assert_ne!(remote_key("github.com", "a", "b"), remote_key("gitlab.com", "a", "b"));
+        assert_eq!(section_of("reference"), Section::Reference);
+        assert_eq!(section_of("projects"), Section::Projects);
+        assert_eq!(section_of(""), Section::Projects, "anything else is Projects");
+    }
+}

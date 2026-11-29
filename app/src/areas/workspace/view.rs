@@ -607,3 +607,213 @@ pub fn key_at(keys: &[(String, bool, String, bool)], selected: &str, delta: i32)
     keys.get(j as usize).map(|k| k.0.clone())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hangar_core::meta::{ProjectMeta, Section as S, Source, SourceKind};
+
+    fn project(folder: &str, section: S) -> Project {
+        Project {
+            folder: folder.into(),
+            path: format!("C:/ws/{}/{folder}", section.dir_name()),
+            section,
+            managed: true,
+            is_git: true,
+            meta: Some(ProjectMeta::new(section, Source::new(SourceKind::New, None, None), Vec::new())),
+            modified: None,
+        }
+    }
+
+    fn with_category(mut p: Project, id: &str) -> Project {
+        p.meta.as_mut().unwrap().categories.push(id.into());
+        p
+    }
+
+    fn view(kind: ViewKind) -> ViewRef {
+        ViewRef { kind, ..Default::default() }
+    }
+
+    fn category(id: &str, name: &str) -> core::workspace::Category {
+        core::workspace::Category { id: id.into(), name: name.into(), color: "#888888".into(), unknown: Default::default() }
+    }
+
+    fn status() -> GitStatus {
+        GitStatus {
+            branch: Some("main".into()),
+            upstream: Some("origin/main".into()),
+            remotes: vec![core::git::RemoteEntry { name: "origin".into(), url: "https://example.invalid/r.git".into() }],
+            ..Default::default()
+        }
+    }
+
+    fn submodule(path: &str, status: Option<GitStatus>) -> SubmoduleInfo {
+        SubmoduleInfo {
+            name: path.into(),
+            path: path.into(),
+            abs_path: format!("C:/ws/Projects/r/{path}"),
+            url: None,
+            remote: None,
+            initialized: true,
+            recorded: Some("abc1234".into()),
+            checked_out: Some("abc1234".into()),
+            moved: false,
+            status,
+        }
+    }
+
+    fn folders(list: &[Project]) -> Vec<&str> {
+        list.iter().map(|p| p.folder.as_str()).collect()
+    }
+
+    #[test]
+    fn each_view_holds_its_projects() {
+        let active = project("a", S::Projects);
+        let reference = project("r", S::Reference);
+        let archived = with_category(project("old", S::Archive), "c1");
+        let tagged = with_category(project("t", S::Reference), "c1");
+        let loose = Project { managed: false, meta: None, ..project("loose", S::Projects) };
+        let all = [&active, &reference, &archived, &tagged, &loose];
+        let held = |v: &ViewRef| all.iter().filter(|p| in_view(p, v)).map(|p| p.folder.as_str()).collect::<Vec<_>>();
+
+        assert_eq!(held(&view(ViewKind::All)), ["a", "r", "t", "loose"], "everything but the archive");
+        assert_eq!(held(&ViewRef { section: Section::Reference, ..view(ViewKind::Section) }), ["r", "t"]);
+        assert_eq!(held(&ViewRef { section: Section::Archive, ..view(ViewKind::Section) }), ["old"]);
+        assert_eq!(held(&ViewRef { category: "c1".into(), ..view(ViewKind::Category) }), ["t"], "an archived project leaves its categories' views");
+        assert_eq!(held(&ViewRef { category: "c2".into(), ..view(ViewKind::Category) }), [""; 0]);
+        assert_eq!(held(&view(ViewKind::Unmanaged)), ["loose"]);
+    }
+
+    #[test]
+    fn views_are_named_and_explained() {
+        let cats = [category("c1", "Bots")];
+        assert_eq!(view_label(&view(ViewKind::All), &cats), "All active");
+        assert_eq!(view_label(&ViewRef { section: Section::Archive, ..view(ViewKind::Section) }, &cats), "Archive");
+        assert_eq!(view_label(&ViewRef { category: "c1".into(), ..view(ViewKind::Category) }, &cats), "Bots");
+        assert_eq!(view_label(&ViewRef { category: "gone".into(), ..view(ViewKind::Category) }, &cats), "Category");
+
+        // A section's tooltip is its folder, with the workspace's own kind of slash.
+        let archive = ViewRef { section: Section::Archive, ..view(ViewKind::Section) };
+        assert_eq!(view_title(&archive, "D:\\Workspaces\\"), "D:\\Workspaces\\.archive");
+        assert_eq!(view_title(&archive, "/home/me/ws"), "/home/me/ws/.archive");
+        assert_eq!(view_title(&view(ViewKind::All), "D:\\Ws"), "Projects and Reference in D:\\Ws");
+    }
+
+    #[test]
+    fn the_search_looks_at_names_remotes_categories_and_submodules() {
+        let mut named = project("o__alpha", S::Projects);
+        let meta = named.meta.as_mut().unwrap();
+        meta.name = Some("Discord Bot".into());
+        meta.source.remote = Some((&core::naming::parse_repo_input("octo/alpha").unwrap()).into());
+        let tagged = with_category(project("beta", S::Projects), "c1");
+        let parent = project("gamma", S::Reference);
+        let archived = project("alpha-old", S::Archive);
+        let projects = [named, tagged, parent.clone(), archived];
+        let cats = [category("c1", "Websites")];
+        let mut st = State::default();
+        let sub = super::super::Sub { core: submodule("libs/engine", None), ui: Default::default() };
+        st.subs.insert(parent.path.clone(), Some(vec![sub]));
+
+        let found = |q: &str| shown(&st, &projects, &view(ViewKind::All), q, Sort::Name, &cats);
+        assert_eq!(folders(&found("")), ["beta", "o__alpha", "gamma"], "by title: beta, Discord Bot, gamma");
+        assert_eq!(folders(&found("discord")), ["o__alpha"], "the display name");
+        assert_eq!(folders(&found("o__al")), ["o__alpha"], "the folder");
+        assert_eq!(folders(&found("octo/alpha")), ["o__alpha"], "owner/repo");
+        assert_eq!(folders(&found("websites")), ["beta"], "a category's name");
+        assert_eq!(folders(&found("engine")), ["gamma"], "a submodule's path");
+        assert_eq!(folders(&found("alpha-old")), [""; 0], "the archive isn't in this view");
+        assert_eq!(folders(&found("nothing has this")), [""; 0]);
+    }
+
+    #[test]
+    fn lists_sort_by_name_or_by_latest_activity() {
+        let at = |day: u32| chrono::DateTime::parse_from_rfc3339(&format!("2026-11-{day:02}T12:00:00Z")).unwrap().with_timezone(&chrono::Utc);
+        let committed = project("banana", S::Projects);
+        let touched = Project { modified: Some(at(20)), ..project("Apple", S::Projects) };
+        let quiet = project("cherry", S::Projects);
+        let both = Project { modified: Some(at(1)), ..project("date", S::Projects) };
+        let projects = [committed.clone(), touched, quiet, both.clone()];
+        let mut st = State::default();
+        let last_commit = |day| Some(core::git::CommitInfo { id: "abc1234".into(), summary: "x".into(), author: "a".into(), time: Some(at(day)) });
+        let slot = |day| super::super::Slot { core: Some(GitStatus { last_commit: last_commit(day), ..status() }), ui: Default::default(), error: String::new() };
+        st.statuses.insert(committed.path.clone(), slot(10));
+        st.statuses.insert(both.path.clone(), slot(25));
+
+        let sorted = |sort| shown(&st, &projects, &view(ViewKind::All), "", sort, &[]);
+        assert_eq!(folders(&sorted(Sort::Name)), ["Apple", "banana", "cherry", "date"], "capitals don't come first");
+        assert_eq!(
+            folders(&sorted(Sort::Activity)),
+            ["date", "Apple", "banana", "cherry"],
+            "newest first: the last commit when there is one (even if the folder is older), else the folder's time, and nothing known last"
+        );
+    }
+
+    #[test]
+    fn pull_says_why_it_cant() {
+        assert_eq!(pull_blocker(None).as_deref(), Some("Reading repo…"));
+        assert_eq!(pull_blocker(Some(&status())), None);
+        let no_remote = GitStatus { remotes: Vec::new(), ..status() };
+        assert_eq!(pull_blocker(Some(&no_remote)).as_deref(), Some("This repo has no remote."));
+        let unborn = GitStatus { unborn: true, ..status() };
+        assert_eq!(pull_blocker(Some(&unborn)).as_deref(), Some("This repo has no commits yet."));
+        let detached = GitStatus { branch: None, detached: true, upstream: None, ..status() };
+        assert_eq!(pull_blocker(Some(&detached)).as_deref(), Some("Detached HEAD: put it on a branch first."));
+        let local_branch = GitStatus { branch: Some("feat/x".into()), upstream: None, ..status() };
+        assert_eq!(pull_blocker(Some(&local_branch)).as_deref(), Some("feat/x has no upstream branch."));
+    }
+
+    #[test]
+    fn a_row_shows_where_head_is() {
+        assert_eq!(head_label(None, None), "");
+        assert_eq!(head_label(Some(&status()), Some("abc1234")), " · main");
+        let detached = GitStatus { branch: None, detached: true, ..status() };
+        assert_eq!(head_label(Some(&detached), Some("abc1234")), " · @ abc1234");
+        assert_eq!(head_label(Some(&detached), None), " · detached");
+        let unborn = GitStatus { branch: None, unborn: true, ..status() };
+        assert_eq!(head_label(Some(&unborn), None), "");
+    }
+
+    #[test]
+    fn submodule_work_is_counted_and_worded() {
+        assert!(sub_issues(None).is_none());
+        assert!(sub_issues(Some(&Vec::new())).is_none());
+
+        let clean = submodule("clean", Some(status()));
+        let missing = SubmoduleInfo { initialized: false, moved: true, ..submodule("missing", None) };
+        let moved = SubmoduleInfo { moved: true, ..submodule("moved", Some(status())) };
+        let busy = SubmoduleInfo { moved: true, ..submodule("busy", Some(GitStatus { modified: 1, untracked: 1, unpushed: 3, ..status() })) };
+        let detached = submodule("detached", Some(GitStatus { branch: None, detached: true, ..status() }));
+        let unreadable = submodule("unreadable", None);
+
+        let all = vec![clean.clone(), missing.clone(), moved.clone(), busy.clone()];
+        let issues = sub_issues(Some(&all));
+        let i = issues.clone().unwrap();
+        assert_eq!((i.total, i.missing, i.moved, i.changed, i.unpushed), (4, 1, 2, 1, 1), "one that isn't checked out counts only as missing");
+        assert!(has_sub_issues(&issues));
+        assert_eq!(subs_pill(&issues), ("Submodules: 1 changed · 1 unpushed · 2 moved · 1 not checked out".to_string(), true));
+
+        let only_clean = sub_issues(Some(&vec![clean.clone()]));
+        assert!(!has_sub_issues(&only_clean));
+        assert_eq!(subs_pill(&only_clean), (String::new(), false));
+        let only_moved = sub_issues(Some(&vec![moved.clone()]));
+        assert_eq!(subs_pill(&only_moved), ("Submodules: 1 moved".to_string(), false), "moved alone isn't work that could be lost");
+
+        assert_eq!(sub_summary(&clean), "main");
+        assert_eq!(sub_summary(&missing), "not checked out");
+        assert_eq!(sub_summary(&unreadable), "can't read");
+        assert_eq!(sub_summary(&busy), "main · 2 changed · 3 unpushed · moved");
+        assert_eq!(sub_summary(&detached), "detached @ abc1234");
+    }
+
+    #[test]
+    fn the_arrow_keys_stop_at_the_ends() {
+        let keys: Vec<(String, bool, String, bool)> = ["a", "b", "c"].iter().map(|k| (k.to_string(), false, k.to_string(), false)).collect();
+        assert_eq!(key_at(&keys, "a", 1).as_deref(), Some("b"));
+        assert_eq!(key_at(&keys, "b", -1).as_deref(), Some("a"));
+        assert_eq!(key_at(&keys, "c", 1).as_deref(), Some("c"), "down on the last row stays");
+        assert_eq!(key_at(&keys, "a", -1).as_deref(), Some("a"), "up on the first row stays");
+        assert_eq!(key_at(&keys, "", 1).as_deref(), Some("a"), "nothing selected: down takes the first");
+        assert_eq!(key_at(&keys, "gone", -1).as_deref(), Some("a"));
+        assert_eq!(key_at(&[], "a", 1), None);
+    }
+}
+
