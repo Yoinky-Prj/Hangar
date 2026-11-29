@@ -10,6 +10,7 @@ every published release is made with it.
 | --- | --- |
 | `installer.nsi`, `utils.nsh` | The NSIS installer for a plain exe, adapted from Tauri's template |
 | `build-release.ps1` | exe + version -> the three release assets |
+| `update-key.mjs` | makes the key that signs updates, and signs an installer with it |
 | `../.github/workflows/build.yml` | builds `app/` and runs the tests on every push to main and every pull request |
 | `test/test-installer.ps1` | Install / update / uninstall tests under a test identity |
 
@@ -23,10 +24,11 @@ writes to `packaging/out/` (ignored by git), with today's names and format:
 
 - `Hangar_1.2.3_x64-setup.exe`: the installer.
 - `Hangar_1.2.3_x64-portable.exe`: the exe, copied.
-- `latest.json`: `{ version, notes, pub_date, url, size }`, the fields
-  `updates.rs` reads (`struct Latest`); `url` is
-  `https://github.com/<repo>/releases/download/v1.2.3/Hangar_1.2.3_x64-setup.exe`
-  and `size` the installer's size in bytes.
+- `latest.json`: `{ version, notes, pub_date, url, size, signature }`, the
+  fields `updates.rs` reads (`struct Latest`); `url` is
+  `https://github.com/<repo>/releases/download/v1.2.3/Hangar_1.2.3_x64-setup.exe`,
+  `size` the installer's size in bytes, and `signature` the update key's
+  signature of the installer (below), there when `HANGAR_UPDATE_KEY` is set.
 
 Options: `-OutDir`, `-Tag` (default `v<version>`), `-Repository` (the
 repository whose release holds the installer, for `latest.json`'s `url`;
@@ -41,6 +43,47 @@ installed copy compares `latest.json`'s version with the version it reports;
 if the exe reported an older one, every copy would be offered the update it
 had just installed, over and over. An exe without a version resource only gets
 a warning (the app has one: `app/assets/hangar.rc`, filled in by `build.rs`).
+
+### Signed updates
+
+An installed copy runs an update's installer only if Hangar's update key
+signed it. Being the latest release's file isn't enough: someone who could
+publish a release, but doesn't have the key, can't run code on installed
+copies.
+
+- The key is an Ed25519 pair. Its public half is
+  `crates/hangar-core/update-key.pub` (one key per line, in base64), built
+  into the app. Its private half is kept by whoever releases Hangar and is in
+  no file here.
+- What is signed is `hangar-update\n<version>\n` followed by the installer's
+  bytes. The version is part of it so that an old, validly signed installer
+  can't be put up again as a newer release.
+- `build-release.ps1` signs when the private key is in `$env:HANGAR_UPDATE_KEY`
+  (it runs `update-key.mjs sign`, which needs `node` or `bun`), and writes the
+  signature to `latest.json`. It stops if that key isn't the private half of a
+  key in `update-key.pub`: such a release would be refused by every copy.
+  Without the variable it warns and writes no signature.
+- The app (`updates.rs`) doesn't offer a newer release whose `latest.json`
+  has no signature or whose installer isn't under this repository's releases,
+  and after downloading it checks size and signature before anything runs. A
+  download that fails the check is deleted.
+
+```powershell
+node packaging/update-key.mjs new                                   # a new key pair
+node packaging/update-key.mjs sign 1.2.3 <installer>                # prints the signature
+node packaging/update-key.mjs check 1.2.3 <installer> <signature>   # what an installed copy checks
+```
+
+`new` adds the public half to `update-key.pub` and writes the private half to
+a file (by default `hangar-update-key.txt` in the home folder) without
+showing it. A second `new` adds a second line: the app then accepts both keys,
+which is how a key is replaced (copies must learn the new key from a release
+signed with the old one before releases switch to it).
+
+Versions up to 0.2.4 don't check a signature and ignore the field, so they
+update to a signed release as before; from the first signed version on, an
+unsigned release is not installed. A fork that publishes its own releases
+needs its own key in `update-key.pub`, and its own addresses in `updates.rs`.
 
 ### NSIS
 
@@ -191,6 +234,10 @@ The installer can only match Tauri's layout; these are the app's side of it:
   `releases/latest/download/latest.json`, and installs updates with the same
   switches (`/S /UPDATE`, fallback `/P /UPDATE /R`): `hangar-core`'s
   `updates.rs` does.
+- It keeps accepting the update key it was released with
+  (`crates/hangar-core/update-key.pub`), and `latest.json` keeps the fields
+  and the signed bytes described under "Signed updates": copies in use check
+  new releases with the code and the key they already have.
 - On `--after-update <pid>` it waits for that process before anything else,
   including its single-instance check (the old one still holds Tauri's), and
   deletes `hangar.exe.old`; then removes the WebView2 profile as above.

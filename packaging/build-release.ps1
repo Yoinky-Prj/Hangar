@@ -16,6 +16,10 @@ The exe must report the same version, or installed copies would keep being
 offered the update they just installed: if it has a version resource that
 says otherwise, this stops.
 
+With the update key's private half in $env:HANGAR_UPDATE_KEY (update-key.mjs,
+which needs node or bun), the installer is signed and latest.json carries the
+signature; installed copies install no update without one.
+
 -ProductName, -Publisher, -Identifier and -StartMenuFolder exist for test
 builds that must not touch the real install (see test/test-installer.ps1).
 
@@ -129,16 +133,31 @@ if (-not (Test-Path -LiteralPath $setup)) { throw "The installer wasn't built: $
 
 Copy-Item -LiteralPath $Exe -Destination $portable
 
+# Installed copies run an update's installer only if the update key signed it as this
+# version (updates.rs: signed_by). The key's private half comes in HANGAR_UPDATE_KEY and
+# stays out of the files; update-key.mjs stops if it isn't the key the app was built with.
+$signature = $null
+if ($env:HANGAR_UPDATE_KEY) {
+    $js = Get-Command node, bun -ErrorAction Ignore | Select-Object -First 1 -ExpandProperty Source
+    if (-not $js) { throw 'Signing the installer needs node or bun on PATH.' }
+    $signature = & $js (Join-Path $PSScriptRoot 'update-key.mjs') sign $Version $setup
+    if ($LASTEXITCODE -ne 0 -or -not $signature) { throw 'The installer was not signed (the reason is above).' }
+} else {
+    Write-Warning 'HANGAR_UPDATE_KEY is not set, so latest.json has no signature: installed copies will not take this build as an update.'
+}
+
 $base = if ($DownloadBaseUrl) { $DownloadBaseUrl.TrimEnd('/') } else { "https://github.com/$Repository/releases/download/$Tag" }
 # Installed copies read this from releases/latest/download/latest.json
 # (crates/hangar-core/src/updates.rs: struct Latest).
-[ordered]@{
+$fields = [ordered]@{
     version  = $Version
     notes    = $Notes
     pub_date = $PublishedAt
     url      = "$base/$setupName"
     size     = (Get-Item -LiteralPath $setup).Length
-} | ConvertTo-Json | Set-Content -LiteralPath $latest -Encoding utf8NoBOM
+}
+if ($signature) { $fields.signature = "$signature" }
+$fields | ConvertTo-Json | Set-Content -LiteralPath $latest -Encoding utf8NoBOM
 
 Get-Content -LiteralPath $latest | Write-Host
 Get-Item -LiteralPath $setup, $portable, $latest
