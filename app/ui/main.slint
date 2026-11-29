@@ -3,7 +3,7 @@
 // REGISTRATION: each phase-1 area owns exactly one `export { ... } from` line below (its
 // globals). Add a new global of your area to your own line; touch nothing else here.
 // Structs and enums don't need exporting: Slint generates every type the UI uses.
-import { Theme, Icons, TipState, Overlay, FocusState, ToastStack, TooltipLayer, Veil } from "kit/kit.slint";
+import { Theme, Icons, TipState, Overlay, FocusState, ToastStack, TextMenuLayer, TooltipLayer, Veil } from "kit/kit.slint";
 import { App, Caption, Route } from "shell/app.slint";
 import { WorkspaceScreen } from "areas/workspace/workspace-screen.slint";
 import { WorkspaceApi } from "areas/workspace/api.slint";
@@ -209,6 +209,11 @@ export component AppWindow inherits Window {
             dismiss(id) => {
                 App.dismiss-toast(id);
             }
+        }
+        // the text fields' Cut / Copy / Paste menu: over the dialogs, whose fields open it
+        TextMenuLayer {
+            width: root.width;
+            height: root.height;
         }
         TooltipLayer {
             width: root.width;

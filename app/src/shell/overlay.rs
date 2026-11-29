@@ -76,10 +76,13 @@ where
     hide_tip(&app.global::<TipState>());
     if let Input::Press(x, y) = input {
         let ov = app.global::<Overlay>();
-        if ov.get_menu_open() && !inside(&ov.get_menu_rect(), x, y) {
+        // A press on the open menu belongs to the menu: a popover under it stays (the menu of
+        // a text field inside the popover, whose pick then has a field to act on).
+        let on_menu = ov.get_menu_open() && inside(&ov.get_menu_rect(), x, y);
+        if ov.get_menu_open() && !on_menu {
             close_menu(&ov, refocus);
         }
-        if ov.get_popover_open() && !inside(&ov.get_popover_rect(), x, y) && !inside(&ov.get_popover_anchor(), x, y) {
+        if !on_menu && ov.get_popover_open() && !inside(&ov.get_popover_rect(), x, y) && !inside(&ov.get_popover_anchor(), x, y) {
             close_popover(&ov, refocus);
         }
     }

@@ -305,7 +305,7 @@ does. Surfaces, the legacy aliases, borders, ink, accent, status colours (`-soft
 | `SearchField` | `.search` + `.kbd-hint` + `.search-clear` | `text`, `placeholder`, `kbd`, `in-modal`, `compact` (top bar), `edited`, `escaped` (Esc clears, then leaves) |
 | `Field` | `.field` | `label`, children |
 | `Checkbox` | `input[type=checkbox]` + `.check` | `checked`, `text`, `enabled`, `toggled` |
-| `Segmented` | `.segmented` | `items: [SegmentItem]`, `value`, `changed-to` |
+| `Segmented` | `.segmented` | `items: [SegmentItem]`, `value`, `changed-to`; each option is a Tab stop (Enter / Space picks it); `preview-hover`, `preview-focus` take an item id |
 | `Pill` | `.pill` and its tones | `text`, `tone` ("" / ok / warn / danger / accent / violet / teal / projects / reference / archive), `dot`, `icon`, `mono`, `in-card`, `tooltip` |
 | `BranchPill`, `PillLink` | `.branch-pill`, `button.pill-link` | `branch` / `text`, `tooltip`, `clicked` |
 | `Dot`, `CategoryChip`, `CategoryToggle` | `.dot`, `span.cat-chip`, `button.cat-chip` | `color`, `name`, `on`, `clicked` |
@@ -319,7 +319,8 @@ does. Surfaces, the legacy aliases, borders, ink, accent, status colours (`-soft
 | `Glide`, `Veil` | (none: transitions React didn't have) | a gliding selection indicator, `place(key, x, y, w, h)`, `active`, `duration`; a fade-in cover, `fill`, `cover()` |
 | `Toast`, `ToastStack` | `.toast`, `.toasts` | the window has the stack: call `App.toast(kind, text)` |
 | `Modal`, `ModalTabs`, `ModalBody`, `ModalFooter` | common.tsx `Modal`, `Tabs`, `.modal-*` | inherit `Modal` (`title`, `dialog-width`, `tall`, `locked`, `close`, `closing`, `handover`) and put the parts inside; tabs `tabs: [TabItem]`, `value`, `disabled`, `locked`; body `flush`, `locked`, `spacing` |
-| `ContextMenu` | common.tsx `ContextMenu` | `at-x` / `at-y` (window coordinates), `items: [MenuEntry]`, `closing`, `activated(id)`, `closed` |
+| `ContextMenu` | common.tsx `ContextMenu` | `at-x` / `at-y` (window coordinates), `items: [MenuEntry]`, `closing`, `activated(id)`, `closed`, `escaped` (Escape closed it; before `closed`) |
+| `TextMenuLayer` | (none: Chromium's own menu) | the window has one: a right-click in a `TextField` / `SearchField` opens Cut / Copy / Paste / Select all through the `TextMenu` global |
 | `Popover` | the `.ws-pop` frame | `at-x` / `at-y`, `panel-width`, `anchor: Rect`, `closing`, `dismissed`, children |
 | `TooltipLayer`, `TipTrigger`, `TooltipBox` | Tooltips.tsx (`title=`) | widgets take `tooltip`; add a `TipTrigger` to your own elements |
 | `ComboList` | `.combo-list` | `items: [ComboItem]`, `current`, `pick(i)` |
@@ -449,10 +450,12 @@ byte-identical).
   `overflow-wrap: anywhere` where it was ported (the inspector's remotes); elsewhere
   char-wrap breaks at the width limit rather than after a hyphen.
   `font-variant-numeric: tabular-nums` isn't available; password bullets are larger.
-- Text fields have no right-click menu (Chromium's Cut / Copy / Paste); Slint's
-  `ContextMenuArea` could add one in the kit's look.
-- Segmented options aren't Tab stops yet. Tab order is Slint's (no focus trap, as in React);
-  a modal takes focus when it opens so Esc reaches it.
+- Text fields' right-click menu is the kit's own (Cut / Copy / Paste / Select all, in the
+  look of the context menu), not Chromium's: no Undo, no spelling, and it closes at once
+  rather than animating out. The two text inputs that aren't kit fields (the project title
+  editor and the selectable text in Settings) have none.
+- Tab order is Slint's (no focus trap, as in React); a modal takes focus when it opens so
+  Esc reaches it.
 - Wheel scrolling uses Chromium's 100 px a notch with a 120 ms ease, not Chromium's exact
   smooth-scroll curve.
 - Deliberate: dialogs, menus, popovers, tooltips and toasts animate out when they close, and
@@ -483,7 +486,8 @@ byte-identical).
   plain launch the window used last, `--new-window` (and a workspace no window shows) opens a
   window; minimized windows are restored; `check_for_update_soon()` runs.
 - Startup order (`run` in lib.rs): the log file and its panic hook (hangar-core `logfile::init`;
-  after a panic the next start's first window says where the log is),
+  after a panic the next start's first window says where the log is, and Settings > About
+  has "Open log"),
   `updates::finish_update()` (`--after-update <pid>`: wait for the old
   copy, delete `hangar.exe.old`), the single-instance check, the taskbar ID, the Tauri
   WebView2 profile cleanup (background thread, `src/legacy.rs`), long paths, jump list, update

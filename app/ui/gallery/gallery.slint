@@ -2,7 +2,7 @@
 // and dark side by side); `--gallery=light` / `--gallery=dark` opens one. Hover / active /
 // focus states are forced with each widget's `preview` property, so a screenshot shows them
 // all at once. The buttons in "Overlays" open the real floating pieces.
-import { Theme, Icons, Icon, Spinner, TurnIcon, Preview, Button, ButtonKind, ButtonSize, ButtonGroup, LinkBack, LinkToggle, TextField, SearchField, KbdHint, Field, Checkbox, Segmented, Pill, BranchPill, PillLink, Dot, CategoryChip, CategoryToggle, Callout, Card, KvRow, ProgressBar, JobBar, Kbd, EmptyState, ScrollArea, Toast, ToastKind, ToastStack, ToastData, Modal, ModalTabs, ModalBody, ModalFooter, ContextMenu, MenuEntry, Popover, TooltipLayer, TooltipBox, ComboList, Hint, Mono, Caps, Heading, TipState, Overlay, FocusState } from "../kit/kit.slint";
+import { Theme, Icons, Icon, Spinner, TurnIcon, Preview, Button, ButtonKind, ButtonSize, ButtonGroup, LinkBack, LinkToggle, TextField, SearchField, KbdHint, Field, Checkbox, Segmented, Pill, BranchPill, PillLink, Dot, CategoryChip, CategoryToggle, Callout, Card, KvRow, ProgressBar, JobBar, Kbd, EmptyState, ScrollArea, Toast, ToastKind, ToastStack, ToastData, Modal, ModalTabs, ModalBody, ModalFooter, ContextMenu, MenuEntry, TextMenuLayer, Popover, TooltipLayer, TooltipBox, ComboList, Hint, Mono, Caps, Heading, TipState, Overlay, FocusState } from "../kit/kit.slint";
 import { App } from "../shell/app.slint";
 import { WindowControls, TitleBar, TopBar } from "../shell/chrome.slint";
 import { UpdateButton } from "../areas/start/update.slint";
@@ -573,6 +573,14 @@ export component GalleryWindow inherits Window {
                             items: [{ id: "projects", label: "Projects" }, { id: "reference", label: "Reference" }];
                             value: "projects";
                             preview-hover: "reference";
+                        }
+                    }
+                    Sample {
+                        caption: "keyboard focus on the off item";
+                        Segmented {
+                            items: [{ id: "projects", label: "Projects" }, { id: "reference", label: "Reference" }];
+                            value: "projects";
+                            preview-focus: "reference";
                         }
                     }
                     Sample {
@@ -1265,6 +1273,10 @@ export component GalleryWindow inherits Window {
         dismiss(id) => {
             root.dismiss-toast(id);
         }
+    }
+    TextMenuLayer {
+        width: root.width;
+        height: root.height;
     }
     TooltipLayer {
         width: root.width;

@@ -12,7 +12,7 @@
 // backwards. Its state has already changed; it takes no input (any press, wheel or key drops
 // the closing instances before Slint handles it).
 import { Theme, Ease, Px } from "../theme.slint";
-import { Preview, FocusState, TipState, TipTrigger, Shadow, Specular, FocusOutline, Heading } from "base.slint";
+import { Preview, FocusState, TipState, TipTrigger, Shadow, Specular, FocusOutline, Heading, TextMenu } from "base.slint";
 import { Icon, Spinner } from "icon.slint";
 import { Icons } from "icons.slint";
 import { Button, ButtonKind, ButtonSize } from "button.slint";
@@ -625,6 +625,9 @@ export component ContextMenu {
     in property <bool> closing;
     callback activated(string);
     callback closed();
+    // Escape closed it (called before `closed`): the one way of closing after which whoever
+    // opened it can take the focus back. After a press outside, what was pressed has it.
+    callback escaped();
     property <int> outside: Overlay.menu-outside;
     changed outside => {
         if !root.closing {
@@ -674,6 +677,7 @@ export component ContextMenu {
             if e.text == Key.Escape {
                 if !root.closing {
                     Overlay.menu-open = false;
+                    root.escaped();
                     root.closed();
                 }
                 return accept;
@@ -747,6 +751,33 @@ export component ContextMenu {
                     }
                 }
             }
+        }
+    }
+}
+
+// The Cut / Copy / Paste menu of the kit's text fields (TextMenu: a field asks for it on a
+// right-click). One per window, sized to it, above its dialogs. It closes at once, without
+// the other menus' closing animation: it isn't a layer of an area.
+export component TextMenuLayer {
+    if TextMenu.open: ContextMenu {
+        at-x: TextMenu.at-x;
+        at-y: TextMenu.at-y;
+        items: [
+            { id: "cut", label: "Cut", disabled: !TextMenu.can-cut },
+            { id: "copy", label: "Copy", disabled: !TextMenu.can-copy },
+            { id: "paste", label: "Paste", disabled: !TextMenu.can-paste },
+            { separator: true },
+            { id: "select-all", label: "Select all", disabled: !TextMenu.can-select-all },
+        ];
+        escaped => {
+            TextMenu.escaped += 1;
+        }
+        closed => {
+            TextMenu.open = false;
+        }
+        activated(id) => {
+            TextMenu.action = id;
+            TextMenu.picked += 1;
         }
     }
 }

@@ -13,6 +13,29 @@ export global FocusState {
     in-out property <bool> keyboard: false;
 }
 
+// The Cut / Copy / Paste menu of the kit's text fields: a field asks for it on a right-click
+// and the kit's TextMenuLayer draws it (once, at the top of the window). Not in React, where
+// Chromium drew its own.
+export global TextMenu {
+    in-out property <bool> open;
+    // Where it was asked for (window coordinates).
+    in-out property <length> at-x;
+    in-out property <length> at-y;
+    // Which field asked: each takes the next number the first time it asks.
+    in-out property <int> target;
+    in-out property <int> last-number;
+    // What that field can do right now.
+    in-out property <bool> can-cut;
+    in-out property <bool> can-copy;
+    in-out property <bool> can-paste;
+    in-out property <bool> can-select-all;
+    // The item picked ("cut" | "copy" | "paste" | "select-all"); `picked` goes up with each
+    // pick, `escaped` each time Escape closed the menu (the field then takes the focus back).
+    in-out property <string> action;
+    in-out property <int> picked;
+    in-out property <int> escaped;
+}
+
 // Tooltip state, written by TipTrigger and drawn by the kit's TooltipLayer (once, at the top
 // of the window). Rust clears `shown` on any press, key, wheel or when the window loses focus
 // (Tooltips.tsx dismisses on mousedown, keydown, scroll and blur).

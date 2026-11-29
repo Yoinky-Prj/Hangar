@@ -1,13 +1,14 @@
 // .input, .search (with kbd hint and clear button), .field, the custom checkbox (base.css)
 // and .segmented (primitives.css).
 import { Theme, Ease } from "../theme.slint";
-import { Preview, FocusState, FocusRing, FocusOutline, TipTrigger } from "base.slint";
+import { Preview, FocusState, FocusRing, FocusOutline, TipTrigger, TextMenu } from "base.slint";
 import { Icon } from "icon.slint";
 import { Icons } from "icons.slint";
 import { Glide } from "motion.slint";
 
 // The editable text of a field: a single-line TextInput that scrolls to keep the caret in
-// view (the logic of Slint's own LineEditBase), with a placeholder.
+// view (the logic of Slint's own LineEditBase), with a placeholder. A right-click opens the
+// Cut / Copy / Paste menu (TextMenu; the window's TextMenuLayer draws it).
 component FieldText inherits Rectangle {
     in-out property <string> text <=> input.text;
     in property <string> placeholder;
@@ -17,6 +18,10 @@ component FieldText inherits Rectangle {
     in property <length> font-size: 13px;
     in property <string> font-family: Theme.font-sans;
     out property <bool> has-focus: input.has-focus;
+    // The pointer is over the text (the area that takes the right-click covers what the
+    // field's own TouchArea would see there).
+    out property <bool> has-hover: menu-ta.has-hover;
+    out property <length> mouse-x: menu-ta.mouse-x;
     callback edited(string);
     callback accepted(string);
     callback key-pressed(KeyEvent) -> EventResult;
@@ -25,6 +30,55 @@ component FieldText inherits Rectangle {
     }
     public function unfocus() {
         input.clear-focus();
+    }
+    // This field's number in TextMenu.target (0: it never asked), and the selection it had
+    // when it asked: the menu takes the focus, so the selection is put back before acting.
+    property <int> number;
+    property <int> sel-from;
+    property <int> sel-to;
+    property <bool> secret: root.input-type == InputType.password;
+    function ask-menu(x: length, y: length) {
+        if !root.enabled {
+            return;
+        }
+        if root.number == 0 {
+            TextMenu.last-number += 1;
+            root.number = TextMenu.last-number;
+        }
+        root.sel-from = min(input.anchor-position-byte-offset, input.cursor-position-byte-offset);
+        root.sel-to = max(input.anchor-position-byte-offset, input.cursor-position-byte-offset);
+        TextMenu.target = root.number;
+        // A password is never copied out.
+        TextMenu.can-cut = root.sel-to > root.sel-from && !root.read-only && !root.secret;
+        TextMenu.can-copy = root.sel-to > root.sel-from && !root.secret;
+        TextMenu.can-paste = !root.read-only;
+        TextMenu.can-select-all = root.text != "";
+        TextMenu.at-x = x;
+        TextMenu.at-y = y;
+        TextMenu.open = true;
+    }
+    property <int> picked: TextMenu.picked;
+    changed picked => {
+        if root.number != 0 && TextMenu.target == root.number {
+            input.focus();
+            input.set-selection-offsets(root.sel-from, root.sel-to);
+            if TextMenu.action == "cut" {
+                input.cut();
+            } else if TextMenu.action == "copy" {
+                input.copy();
+            } else if TextMenu.action == "paste" {
+                input.paste();
+            } else if TextMenu.action == "select-all" {
+                input.select-all();
+            }
+        }
+    }
+    property <int> escaped: TextMenu.escaped;
+    changed escaped => {
+        if root.number != 0 && TextMenu.target == root.number {
+            input.focus();
+            input.set-selection-offsets(root.sel-from, root.sel-to);
+        }
     }
     min-width: 1px;
     clip: true;
@@ -42,34 +96,48 @@ component FieldText inherits Rectangle {
         overflow: elide;
         accessible-role: AccessibleRole.none;
     }
-    input := TextInput {
-        property <length> computed-x;
-        x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.computed-x));
-        width: max(parent.width - self.text-cursor-width, self.preferred-width);
-        height: 100%;
-        vertical-alignment: center;
-        single-line: true;
-        font-size: root.font-size;
-        font-family: root.font-family;
-        color: Theme.text;
-        selection-background-color: Theme.selection;
-        selection-foreground-color: Theme.text;
-        accessible-role: AccessibleRole.none;
-        cursor-position-changed(pos) => {
-            if pos.x + self.computed-x < 0 {
-                self.computed-x = -pos.x;
-            } else if pos.x + self.computed-x > parent.width - self.text-cursor-width {
-                self.computed-x = parent.width - pos.x - self.text-cursor-width;
+    // Around the input, not over it: the TextInput takes what it handles (the left button) and
+    // leaves the right button to this.
+    menu-ta := TouchArea {
+        mouse-cursor: root.enabled ? MouseCursor.text : MouseCursor.not-allowed;
+        clicked => {
+            input.focus();
+        }
+        // On release, as Windows does: the press that closes an open menu comes first.
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.ask-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
-        edited => {
-            root.edited(self.text);
-        }
-        accepted => {
-            root.accepted(self.text);
-        }
-        key-pressed(e) => {
-            root.key-pressed(e)
+        input := TextInput {
+            property <length> computed-x;
+            x: min(0px, max(parent.width - self.width - self.text-cursor-width, self.computed-x));
+            width: max(parent.width - self.text-cursor-width, self.preferred-width);
+            height: 100%;
+            vertical-alignment: center;
+            single-line: true;
+            font-size: root.font-size;
+            font-family: root.font-family;
+            color: Theme.text;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.text;
+            accessible-role: AccessibleRole.none;
+            cursor-position-changed(pos) => {
+                if pos.x + self.computed-x < 0 {
+                    self.computed-x = -pos.x;
+                } else if pos.x + self.computed-x > parent.width - self.text-cursor-width {
+                    self.computed-x = parent.width - pos.x - self.text-cursor-width;
+                }
+            }
+            edited => {
+                root.edited(self.text);
+            }
+            accepted => {
+                root.accepted(self.text);
+            }
+            key-pressed(e) => {
+                root.key-pressed(e)
+            }
         }
     }
 }
@@ -91,7 +159,7 @@ export component TextField {
     in property <length> pad-right: 10px;
     in property <Preview> preview: Preview.none;
     out property <bool> has-focus: field.has-focus || root.preview == Preview.focus;
-    out property <bool> hovered: ta.has-hover || root.preview == Preview.hover;
+    out property <bool> hovered: ta.has-hover || field.has-hover || root.preview == Preview.hover;
     callback edited(string);
     callback accepted(string);
     callback key-pressed(KeyEvent) -> EventResult;
@@ -155,11 +223,11 @@ export component TextField {
         }
         TipTrigger {
             text: root.tooltip;
-            hovered: ta.has-hover;
+            hovered: ta.has-hover || field.has-hover;
             origin: root.absolute-position;
             owner-width: root.width;
             owner-height: root.height;
-            mouse-x: ta.mouse-x;
+            mouse-x: field.has-hover ? field.x + field.mouse-x : ta.mouse-x;
         }
     }
 }
@@ -200,7 +268,7 @@ export component SearchField {
     in property <string> label: root.placeholder; // aria-label
     in property <Preview> preview: Preview.none;
     out property <bool> has-focus: field.has-focus || root.preview == Preview.focus;
-    property <bool> hovered: ta.has-hover || root.preview == Preview.hover;
+    property <bool> hovered: ta.has-hover || field.has-hover || root.preview == Preview.hover;
     property <bool> show-kbd: root.kbd != "" && root.text == "";
     callback edited(string);
     callback accepted(string);
@@ -453,7 +521,8 @@ component PillLook inherits Rectangle {
 }
 
 // .segmented: a pill row of options, one of them on. The "on" pill (fill, border, xs shadow)
-// glides to the option picked and takes its width (kit Glide, motion-polish).
+// glides to the option picked and takes its width (kit Glide, motion-polish). Each option is
+// a Tab stop, as React's buttons were: Enter or Space picks the focused one.
 //   Segmented { items: [{ id: "projects", label: "Projects" }, { id: "reference", label: "Reference" }];
 //               value <=> root.section; }
 export component Segmented {
@@ -462,7 +531,15 @@ export component Segmented {
     in property <bool> enabled: true;
     // Gallery: force hover on the item with this id.
     in property <string> preview-hover;
+    // Gallery: show the keyboard focus on the item with this id.
+    in property <string> preview-focus;
     callback changed-to(string);
+    function pick(id: string) {
+        if root.enabled && root.value != id {
+            root.value = id;
+            root.changed-to(id);
+        }
+    }
     min-width: row.min-width + 8px;
     preferred-width: row.preferred-width + 8px;
     max-width: row.preferred-width + 8px;
@@ -516,6 +593,18 @@ export component Segmented {
             accessible-role: AccessibleRole.button;
             accessible-label: item.label;
             accessible-checked: self.on;
+            accessible-action-default => {
+                root.pick(item.id);
+            }
+            // :focus-visible, inside the control's own border (offset 0: the track around
+            // the options is 3 px)
+            FocusOutline {
+                width: parent.width;
+                height: parent.height;
+                shown: (seg-fs.has-focus && FocusState.keyboard) || root.preview-focus == item.id;
+                radius: Theme.r-sm;
+                offset: 0px;
+            }
             seg-text := Text {
                 text: item.label;
                 font-size: 12px;
@@ -525,13 +614,20 @@ export component Segmented {
                 horizontal-alignment: center;
                 animate color { duration: seg.hovered ? 0ms : Theme.dur-fast; }
             }
+            seg-fs := FocusScope {
+                enabled: root.enabled;
+                key-pressed(e) => {
+                    if e.text == Key.Return || e.text == Key.Space {
+                        root.pick(item.id);
+                        return accept;
+                    }
+                    reject
+                }
+            }
             seg-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
-                    if root.enabled && root.value != item.id {
-                        root.value = item.id;
-                        root.changed-to(item.id);
-                    }
+                    root.pick(item.id);
                 }
             }
         }
