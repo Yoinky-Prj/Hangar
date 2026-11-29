@@ -417,6 +417,10 @@ pub fn boot(ctx: &Rc<Ctx>) {
             g.set_env(convert::environment(&env));
             ctx.state.borrow_mut().env = Some(env.clone());
             ctx.set_settings(settings.clone());
+            // What the backend found out of sight while starting (settings it had to set aside).
+            for text in core::logfile::take_told() {
+                ctx.toast(ToastKind::Error, text);
+            }
 
             // Jump list: a workspace, or "New window" (the start screen). A plain start
             // reopens the last workspace.

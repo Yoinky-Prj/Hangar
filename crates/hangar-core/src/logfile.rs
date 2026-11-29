@@ -134,6 +134,26 @@ pub fn note(text: impl std::fmt::Display) {
     }
 }
 
+/// What [`tell`] has kept for the user and no window has shown yet.
+static TOLD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Like [`note`], and kept for the UI to show the user once ([`take_told`]): something that
+/// happened behind their back and changes what they will see, where the code that found it
+/// has no window to say so in.
+pub fn tell(text: impl std::fmt::Display) {
+    let text = text.to_string();
+    note(&text);
+    let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    if !told.contains(&text) {
+        told.push(text);
+    }
+}
+
+/// Everything [`tell`] has kept since the last call, oldest first.
+pub fn take_told() -> Vec<String> {
+    std::mem::take(&mut *TOLD.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 /// What the log says about the panic that ended the previous run, if one did and no start
 /// has reported it yet. Returns it once.
 pub fn take_crash() -> Option<String> {

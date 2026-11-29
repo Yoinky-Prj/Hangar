@@ -2,7 +2,7 @@
 //! section folders: `Projects`, `Reference` and `.archive`.
 
 use crate::error::{io_ctx, msg, AppResult};
-use crate::meta::{self, write_json_atomic, ProjectMeta, Section, Source, SourceKind};
+use crate::meta::{self, write_json_atomic, ProjectMeta, Section, Source, SourceKind, Stored};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -177,10 +177,19 @@ pub fn init_workspace(root: &Path) -> AppResult<WorkspaceConfig> {
 }
 
 pub fn load_index(root: &Path) -> Index {
-    fs::read_to_string(ws_dir(root).join(INDEX_FILE))
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    index_to_change(root).unwrap_or_default()
+}
+
+/// The index, to change and save again. `None` when the file is there but can't be read
+/// right now: then it is left as it is (the index only mirrors the projects' own metadata
+/// and remembers removed ones, so a missed update costs little; writing an empty one over
+/// it would lose those). A file that isn't Hangar's has been moved aside (`index.json.bad`).
+fn index_to_change(root: &Path) -> Option<Index> {
+    match meta::read_stored(&ws_dir(root).join(INDEX_FILE)) {
+        Stored::Found(idx) => Some(idx),
+        Stored::Missing | Stored::SetAside(_) => Some(Index::default()),
+        Stored::Unreadable(_) => None,
+    }
 }
 
 fn save_index(root: &Path, idx: &Index) -> AppResult<()> {
@@ -192,7 +201,7 @@ fn rel_folder(root: &Path, path: &Path) -> String {
 }
 
 fn upsert_index(root: &Path, path: &Path, m: &ProjectMeta) -> AppResult<()> {
-    let mut idx = load_index(root);
+    let Some(mut idx) = index_to_change(root) else { return Ok(()) };
     idx.projects.insert(
         m.id.clone(),
         IndexEntry { folder: rel_folder(root, path), meta: m.clone(), missing: false, updated_at: Utc::now() },
@@ -241,7 +250,8 @@ pub fn project_entry(root: &Path, path: &Path) -> AppResult<ProjectEntry> {
 pub fn scan(root: &Path) -> AppResult<Vec<ProjectEntry>> {
     require_workspace(root)?;
     let mut out = Vec::new();
-    let mut idx = load_index(root);
+    // None: the index can't be read right now, so this scan leaves it alone.
+    let mut idx = index_to_change(root);
     let mut seen = std::collections::HashSet::new();
     for s in Section::ALL {
         let dir = section_dir(root, s);
@@ -261,20 +271,24 @@ pub fn scan(root: &Path) -> AppResult<Vec<ProjectEntry>> {
                     let _ = meta::write_meta(&path, mm);
                 }
                 seen.insert(mm.id.clone());
-                idx.projects.insert(
-                    mm.id.clone(),
-                    IndexEntry { folder: rel_folder(root, &path), meta: mm.clone(), missing: false, updated_at: Utc::now() },
-                );
+                if let Some(idx) = idx.as_mut() {
+                    idx.projects.insert(
+                        mm.id.clone(),
+                        IndexEntry { folder: rel_folder(root, &path), meta: mm.clone(), missing: false, updated_at: Utc::now() },
+                    );
+                }
             }
             out.push(entry_for(&path, s, m));
         }
     }
-    for (id, e) in idx.projects.iter_mut() {
-        if !seen.contains(id) {
-            e.missing = true;
+    if let Some(mut idx) = idx {
+        for (id, e) in idx.projects.iter_mut() {
+            if !seen.contains(id) {
+                e.missing = true;
+            }
         }
+        let _ = save_index(root, &idx);
     }
-    let _ = save_index(root, &idx);
     out.sort_by(|a, b| a.folder.to_lowercase().cmp(&b.folder.to_lowercase()));
     Ok(out)
 }
@@ -559,5 +573,28 @@ mod tests {
         let prev = find_previous(&root, &remote.key()).unwrap();
         assert_eq!(prev.id, m.id);
         assert_eq!(prev.categories, vec!["cat".to_string()]);
+    }
+
+    #[test]
+    fn a_garbled_index_is_set_aside_and_one_that_cant_be_read_is_left_alone() {
+        let (_t, root) = ws();
+        let p = section_dir(&root, Section::Projects).join("a");
+        fs::create_dir_all(&p).unwrap();
+        adopt(&root, &p).unwrap();
+        let index = ws_dir(&root).join(INDEX_FILE);
+
+        // Not a file Hangar wrote: kept as index.json.bad, and the scan builds a new one.
+        fs::write(&index, "not json").unwrap();
+        assert_eq!(scan(&root).unwrap().len(), 1);
+        assert_eq!(fs::read_to_string(index.with_extension("json.bad")).unwrap(), "not json");
+        assert_eq!(load_index(&root).projects.len(), 1);
+
+        // A folder in its place: reading fails, and not with "not found". Nothing replaces
+        // it, and what the user asked for still works.
+        fs::remove_file(&index).unwrap();
+        fs::create_dir_all(&index).unwrap();
+        assert_eq!(scan(&root).unwrap().len(), 1);
+        assert_eq!(set_name(&root, &p, Some("A")).unwrap().meta.unwrap().name.as_deref(), Some("A"));
+        assert!(index.is_dir());
     }
 }

@@ -1,11 +1,10 @@
 //! App-level settings (not tied to a workspace), stored in the OS config dir
 //! (`Paths::settings_file`: `%APPDATA%\io.hangar.desktop\settings.json`).
 
-use crate::error::AppResult;
-use crate::meta::write_json_atomic;
+use crate::error::{io_ctx, AppResult};
+use crate::meta::{read_stored, write_json_atomic, Stored};
 use crate::paths::Paths;
 use serde::{Deserialize, Serialize};
-use std::fs;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
@@ -27,13 +26,30 @@ pub fn same_path(a: &str, b: &str) -> bool {
     n(a) == n(b)
 }
 
+/// The settings, to show or act on. A file that can't be read right now gives the defaults
+/// (nothing is written); use [`load_to_change`] before saving.
 pub fn load(paths: &Paths) -> Settings {
-    paths
-        .settings_file()
-        .ok()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+    load_to_change(paths).unwrap_or_default()
+}
+
+/// The settings, to change and save again. Fails when the file is there but can't be read
+/// right now: saving the defaults over it would lose the workspace list. A file that isn't
+/// Hangar's has been moved aside by then (`settings.json.bad`), and the user is told once
+/// ([`crate::logfile::take_told`]).
+pub fn load_to_change(paths: &Paths) -> AppResult<Settings> {
+    let file = paths.settings_file()?;
+    match read_stored(&file) {
+        Stored::Found(s) => Ok(s),
+        Stored::Missing => Ok(Settings::default()),
+        Stored::Unreadable(e) => Err(io_ctx(e, "read", &file)),
+        Stored::SetAside(aside) => {
+            let kept = aside.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            crate::logfile::tell(format!(
+                "Hangar's settings couldn't be read, so it starts without them. Your workspaces are untouched: add them again. The old file is kept beside it as {kept}."
+            ));
+            Ok(Settings::default())
+        }
+    }
 }
 
 /// Writes the settings and rewrites the jump list from them (Hangar's own identity only, see
@@ -49,7 +65,7 @@ pub fn save(paths: &Paths, s: &Settings) -> AppResult<()> {
 /// Add a workspace to the list (at the end, so the list doesn't reshuffle
 /// every time you switch) and make it the one opened at startup.
 pub fn remember_workspace(paths: &Paths, ws: &str) -> AppResult<Settings> {
-    let mut s = load(paths);
+    let mut s = load_to_change(paths)?;
     if !s.workspaces.iter().any(|p| same_path(p, ws)) {
         s.workspaces.push(ws.to_string());
     }
@@ -61,7 +77,7 @@ pub fn remember_workspace(paths: &Paths, ws: &str) -> AppResult<Settings> {
 /// What a plain start reopens: the workspace the last closed window showed,
 /// or the start screen (None).
 pub fn set_last_workspace(paths: &Paths, ws: Option<&str>) -> AppResult<()> {
-    let mut s = load(paths);
+    let mut s = load_to_change(paths)?;
     if s.last_workspace.as_deref() == ws {
         return Ok(());
     }
@@ -70,7 +86,7 @@ pub fn set_last_workspace(paths: &Paths, ws: Option<&str>) -> AppResult<()> {
 }
 
 pub fn forget_workspace(paths: &Paths, ws: &str) -> AppResult<Settings> {
-    let mut s = load(paths);
+    let mut s = load_to_change(paths)?;
     s.workspaces.retain(|p| !same_path(p, ws));
     if s.last_workspace.as_deref().is_some_and(|l| same_path(l, ws)) {
         s.last_workspace = None;
@@ -91,6 +107,55 @@ mod tests {
         assert!(out.contains("\"workspaces\"") && !out.contains("recentWorkspaces"));
     }
 
+    fn paths() -> (tempfile::TempDir, Paths) {
+        let t = tempfile::tempdir().unwrap();
+        let paths = Paths::new(t.path().join("config"), "io.hangar.desktop.settings-test");
+        (t, paths)
+    }
+
+    #[test]
+    fn no_file_means_no_settings_and_a_save_creates_it() {
+        let (_t, paths) = paths();
+        assert!(load(&paths).workspaces.is_empty());
+        let s = remember_workspace(&paths, "D:\\Workspaces").unwrap();
+        assert_eq!(s.workspaces, vec!["D:\\Workspaces".to_string()]);
+        assert_eq!(load(&paths).last_workspace.as_deref(), Some("D:\\Workspaces"));
+    }
+
+    #[test]
+    fn a_file_that_isnt_ours_is_set_aside_not_overwritten() {
+        let (_t, paths) = paths();
+        let file = paths.settings_file().unwrap();
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{ \"workspaces\": [\"D:\\\\Workspaces\"").unwrap();
+
+        assert!(load(&paths).workspaces.is_empty());
+        let aside = file.with_extension("json.bad");
+        assert_eq!(std::fs::read_to_string(&aside).unwrap(), "{ \"workspaces\": [\"D:\\\\Workspaces\"");
+        assert!(!file.exists());
+        assert!(crate::logfile::take_told().iter().any(|t| t.contains("settings.json.bad")));
+
+        // From here on it is a first start: saving works, and the copy stays.
+        remember_workspace(&paths, "D:\\Other").unwrap();
+        assert_eq!(load(&paths).workspaces, vec!["D:\\Other".to_string()]);
+        assert!(aside.exists());
+    }
+
+    #[test]
+    fn a_file_that_cant_be_read_is_never_saved_over() {
+        let (_t, paths) = paths();
+        let file = paths.settings_file().unwrap();
+        // A folder where the file should be: reading it fails, and not with "not found".
+        std::fs::create_dir_all(&file).unwrap();
+
+        assert!(load(&paths).workspaces.is_empty());
+        assert!(remember_workspace(&paths, "D:\\Workspaces").is_err());
+        assert!(set_last_workspace(&paths, Some("D:\\Workspaces")).is_err());
+        assert!(forget_workspace(&paths, "D:\\Workspaces").is_err());
+        assert!(set_client_id(&paths, "abc").is_err());
+        assert!(file.is_dir(), "it must still be there, untouched");
+    }
+
     #[test]
     fn same_path_ignores_case_slashes_and_trailing_separator() {
         assert!(same_path("D:\\Workspaces", "d:/workspaces/"));
@@ -99,7 +164,7 @@ mod tests {
 }
 
 pub fn set_client_id(paths: &Paths, id: &str) -> AppResult<Settings> {
-    let mut s = load(paths);
+    let mut s = load_to_change(paths)?;
     let id = id.trim();
     s.github_client_id = if id.is_empty() { None } else { Some(id.to_string()) };
     save(paths, &s)?;

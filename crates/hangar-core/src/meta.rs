@@ -137,6 +137,43 @@ pub fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> AppResult<()> 
     Ok(())
 }
 
+/// A JSON file of Hangar's own, read for a read-change-write.
+pub enum Stored<T> {
+    /// No such file: nothing has been saved yet.
+    Missing,
+    Found(T),
+    /// It is there but couldn't be opened or read just now (in use, no access). Whatever
+    /// it holds is still good: don't write over it.
+    Unreadable(std::io::Error),
+    /// It was read and isn't what Hangar writes. It has been moved aside (`<name>.bad`, the
+    /// path given here) so a save can't destroy what might be recovered from it.
+    SetAside(PathBuf),
+}
+
+/// Read one of Hangar's JSON files, telling "not there" from "can't be read" from "not
+/// ours": only the first means there is nothing to lose by saving over it.
+pub fn read_stored<T: serde::de::DeserializeOwned>(path: &Path) -> Stored<T> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Stored::Missing,
+        Err(e) => return Stored::Unreadable(e),
+    };
+    match serde_json::from_str(&text) {
+        Ok(value) => Stored::Found(value),
+        Err(e) => {
+            let aside = path.with_extension("json.bad");
+            let _ = fs::remove_file(&aside);
+            let kept = fs::rename(path, &aside).is_ok();
+            crate::logfile::note(format!(
+                "{} isn't a file Hangar wrote ({e}); {}",
+                path.display(),
+                if kept { format!("kept as {}", aside.display()) } else { "it couldn't be moved aside".into() }
+            ));
+            Stored::SetAside(aside)
+        }
+    }
+}
+
 pub fn write_meta(project: &Path, meta: &ProjectMeta) -> AppResult<()> {
     write_json_atomic(&meta_path(project), meta)?;
     ensure_git_exclude(project)?;

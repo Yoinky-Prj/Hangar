@@ -163,6 +163,13 @@ Tauri app sends exactly this string to JS; `AppError` serializes as it).
 | GitHub token | credential store, service `io.hangar.desktop`, account `github-token` |
 | log | `%APPDATA%\io.hangar.desktop\hangar.log` (and `hangar.log.old`, `crash-report.txt`) |
 
+A file of Hangar's own that can't be read is never saved over
+(`meta::read_stored`): only "not there" means empty. One that is in use or
+out of reach makes the change fail (settings) or be skipped (the workspace
+index), and one that isn't what Hangar writes is first moved aside as
+`<name>.json.bad`. For the settings the user is told (`logfile::tell`, which
+the UI shows once: `logfile::take_told`).
+
 The log (`logfile`) is for what goes wrong where nobody is looking: a release
 build has no console, and a panic ends it at once. `logfile::init` installs a
 panic hook that writes the message, the place and the version; `logfile::note`
