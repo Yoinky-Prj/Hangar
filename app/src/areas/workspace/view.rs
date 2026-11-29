@@ -263,18 +263,19 @@ fn stable<T: Clone + PartialEq + 'static>(slot: &mut (Vec<T>, ModelRc<T>), v: Ve
 
 // ---------------------------------------------------------------- rows
 
-fn status_parts(st: &State, path: &str) -> (StatusState, ui::GitStatus, Option<GitStatus>) {
+/// statuses[path]: its state, both forms of the status, and why it failed (when it did).
+fn status_parts(st: &State, path: &str) -> (StatusState, ui::GitStatus, Option<GitStatus>, String) {
     match st.statuses.get(path) {
-        None => (StatusState::Loading, ui::GitStatus::default(), None),
+        None => (StatusState::Loading, ui::GitStatus::default(), None, String::new()),
         Some(slot) => match &slot.core {
-            Some(s) => (StatusState::Ok, slot.ui.clone(), Some(s.clone())),
-            None => (StatusState::Failed, ui::GitStatus::default(), None),
+            Some(s) => (StatusState::Ok, slot.ui.clone(), Some(s.clone()), String::new()),
+            None => (StatusState::Failed, ui::GitStatus::default(), None, slot.error.clone()),
         },
     }
 }
 
 fn project_row(st: &mut State, p: &Project, cats: &[core::workspace::Category]) -> ListRow {
-    let (state, ui_status, status) = status_parts(st, &p.path);
+    let (state, ui_status, status, status_error) = status_parts(st, &p.path);
     let subs = st.subs.get(&p.path).and_then(|s| s.as_ref()).map(|v| v.iter().map(|s| s.core.clone()).collect::<Vec<_>>());
     let issues = sub_issues(subs.as_ref());
     let (subs_title, subs_warn) = subs_pill(&issues);
@@ -293,6 +294,7 @@ fn project_row(st: &mut State, p: &Project, cats: &[core::workspace::Category]) 
         project,
         sub: Default::default(),
         status_state: state,
+        status_error: status_error.into(),
         has_subs: status.as_ref().is_some_and(|s| s.submodules > 0),
         expanded: st.expanded.contains(&p.path),
         sub_issues: issues.unwrap_or_default(),

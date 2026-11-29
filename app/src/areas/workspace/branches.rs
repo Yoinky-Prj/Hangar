@@ -76,9 +76,13 @@ fn load(ws: &Rc<Ws>, wanted: &Rc<RefCell<Wanted>>, path: &str) {
                     api.set_local(convert::model(rows));
                     api.set_remote_only(convert::model(remote));
                     api.set_list(ui);
+                    api.set_error("".into());
                     api.set_state(StatusState::Ok);
                 }
-                Err(_) => api.set_state(StatusState::Failed),
+                Err(e) => {
+                    api.set_error(e.to_string().into());
+                    api.set_state(StatusState::Failed);
+                }
             }
             api.set_path(path.into());
         },

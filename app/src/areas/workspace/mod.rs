@@ -35,6 +35,8 @@ const STATUS_WORKERS: usize = 4;
 pub struct Slot {
     pub core: Option<core::git::GitStatus>,
     pub ui: ui::GitStatus,
+    /// Why it couldn't be read (`core` None), for the panel to say.
+    pub error: String,
 }
 
 /// One entry of subs[path], converted once.
@@ -211,20 +213,23 @@ pub fn load_one(ws: &Rc<Ws>, path: &str, generation: Option<u64>, then: Option<B
             if let Some(ms) = std::env::var("HANGAR_TEST_STATUS_DELAY").ok().and_then(|v| v.parse::<u64>().ok()) {
                 std::thread::sleep(std::time::Duration::from_millis(ms));
             }
-            let s = h.git_status(&p).ok();
+            let (s, error) = match h.git_status(&p) {
+                Ok(s) => (Some(s), String::new()),
+                Err(e) => (None, e.to_string()),
+            };
             let subs = match &s {
                 Some(s) if s.submodules > 0 => Some(h.git_submodules(&p).ok()),
                 _ => None,
             };
-            (s, subs)
+            (s, error, subs)
         },
-        move |(s, subs)| {
+        move |(s, error, subs)| {
             let current = generation.is_none_or(|g| w.st.borrow().status_gen == g);
             if current {
                 {
                     let mut st = w.st.borrow_mut();
                     let ui = s.as_ref().map(convert::git_status).unwrap_or_default();
-                    st.statuses.insert(key.clone(), Slot { core: s, ui });
+                    st.statuses.insert(key.clone(), Slot { core: s, ui, error });
                     if let Some(list) = subs {
                         let list = list.map(|l| l.into_iter().map(|c| Sub { ui: convert::submodule(&c), core: c }).collect());
                         st.subs.insert(key, list);

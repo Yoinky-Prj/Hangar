@@ -433,6 +433,8 @@ component GitInfo {
     in property <bool> narrow;
     in property <bool> is-git;
     in property <StatusState> state;
+    // Why the status couldn't be read, when that is known.
+    in property <string> error;
     in property <GitStatus> status;
     in property <string> commit-ago;
     property <int> n: root.status.staged + root.status.modified + root.status.untracked + root.status.conflicted;
@@ -464,7 +466,7 @@ component GitInfo {
         }
         if root.is-git && root.state == StatusState.failed: Callout {
             tone: "danger";
-            text: "Couldn't read this repo. It may be damaged or locked.";
+            text: root.error == "" ? "Couldn't read this repo. It may be damaged or locked." : "Couldn't read this repo: " + root.error;
         }
         // .dsec-card
         if root.is-git && root.state == StatusState.ok: Rectangle {
@@ -698,6 +700,7 @@ component GitSection {
     in property <string> owner;
     in property <bool> is-git;
     in property <StatusState> state;
+    in property <string> error;
     in property <GitStatus> status;
     in property <string> commit-ago;
     // Actions.busyOf(path)
@@ -757,6 +760,7 @@ component GitSection {
             narrow: root.narrow;
             is-git: root.is-git;
             state: root.state;
+            error: root.error;
             status: root.status;
             commit-ago: root.commit-ago;
         }
@@ -1088,6 +1092,7 @@ export component DetailPanel {
             owner: root.p.path;
             is-git: root.p.is-git;
             state: root.item.status-state;
+            error: root.item.status-error;
             status: root.item.status;
             commit-ago: root.item.commit-ago;
             busy: root.item.busy;

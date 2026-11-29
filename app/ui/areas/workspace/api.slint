@@ -44,6 +44,8 @@ export struct ListRow {
     // status (ok) or none (failed).
     status-state: StatusState,
     status: GitStatus,
+    // Why the status couldn't be read (failed; not in React, which only knew that it failed).
+    status-error: string,
     // (statuses[path]?.submodules ?? 0) > 0
     has-subs: bool,
     expanded: bool,
@@ -356,6 +358,8 @@ export struct RemoteRow {
 export global BranchesApi {
     in-out property <string> path;
     in-out property <StatusState> state;
+    // Why the branches couldn't be read (failed).
+    in-out property <string> error;
     in-out property <BranchList> list;
     in-out property <[BranchRow]> local;
     // list.remote.filter((r) => !r.local)
