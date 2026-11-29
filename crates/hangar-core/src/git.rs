@@ -327,17 +327,20 @@ pub fn clone_repo(
     let result = (|| -> AppResult<()> {
         let mut fo = fetch_options(&token, &cancel, &on, None);
         // Latest commit only: one branch (asking the remote for its default if
-        // none was picked), and a depth-1 fetch.
+        // none was picked), and a depth-1 fetch. A remote with no commits has
+        // neither, and is cloned like any other empty one.
         let single = if shallow {
-            fo.depth(1);
             on(JobProgress { stage: "connecting".into(), current: 0, total: 0, bytes: 0, detail: None });
-            Some(match branch {
-                Some(b) => b.to_string(),
+            match branch {
+                Some(b) => Some(b.to_string()),
                 None => remote_default_branch(url, &token)?,
-            })
+            }
         } else {
             None
         };
+        if single.is_some() {
+            fo.depth(1);
+        }
         let on_co = on.clone();
         let mut last = Instant::now() - THROTTLE;
         let mut co = CheckoutBuilder::new();
@@ -363,6 +366,11 @@ pub fn clone_repo(
             Some(b) if e.code() == git2::ErrorCode::NotFound => msg(format!("The remote has no branch called {b}.")),
             _ => e.into(),
         })?;
+        // A remote with no commits names no branch, so libgit2 leaves the clone on its own
+        // default, "master". Use "main", as a new project gets (`init_repo`).
+        if repo.is_empty()? {
+            repo.set_head(EMPTY_HEAD)?;
+        }
         if recurse_submodules {
             update_submodules(&repo, &token, &cancel, &on, 0)?;
         }
@@ -627,16 +635,21 @@ fn fetch_remote_with(repo: &Repository, name: &str, token: &Option<String>, dept
 /// libgit2's "fetch all history" depth (GIT_FETCH_DEPTH_UNSHALLOW).
 const UNSHALLOW: i32 = i32::MAX;
 
-/// The remote's default branch, asked over the network (e.g. "main").
-fn remote_default_branch(url: &str, token: &Option<String>) -> AppResult<String> {
+/// The remote's default branch, asked over the network (e.g. "main"). `None`: the remote
+/// has no commits yet, so it has no branches.
+fn remote_default_branch(url: &str, token: &Option<String>) -> AppResult<Option<String>> {
     let mut remote = git2::Remote::create_detached(url)?;
     let cb = callbacks(token.clone(), Arc::new(AtomicBool::new(false)), Arc::new(|_| {}), None);
     let mut po = ProxyOptions::new();
     po.auto();
     let conn = remote.connect_auth(git2::Direction::Fetch, Some(cb), Some(po))?;
-    let buf = conn.default_branch()?;
+    let buf = match conn.default_branch() {
+        Ok(buf) => buf,
+        Err(e) if e.code() == git2::ErrorCode::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
     let name = buf.as_str().map_err(|_| msg("The remote's default branch name isn't valid text."))?;
-    Ok(name.strip_prefix("refs/heads/").unwrap_or(name).to_string())
+    Ok(Some(name.strip_prefix("refs/heads/").unwrap_or(name).to_string()))
 }
 
 /// Turn a "latest commit only" clone into a full one: every branch, all history.
@@ -755,9 +768,13 @@ pub fn pull_ff(path: &Path, token: Option<String>) -> AppResult<PullOutcome> {
     Ok(out)
 }
 
+/// The branch a repo with no commits is on: a new project, or a clone of an empty remote.
+const EMPTY_BRANCH: &str = "main";
+const EMPTY_HEAD: &str = "refs/heads/main";
+
 pub fn init_repo(path: &Path) -> AppResult<()> {
     let mut o = git2::RepositoryInitOptions::new();
-    o.initial_head("main");
+    o.initial_head(EMPTY_BRANCH);
     Repository::init_opts(path, &o)?;
     Ok(())
 }
@@ -875,6 +892,28 @@ mod tests {
         let bad = t.path().join("bad");
         assert!(clone_repo(t.path().join("nope").to_str().unwrap(), &bad, None, false, None, false, Arc::new(AtomicBool::new(false)), noop()).is_err());
         assert!(!bad.exists());
+    }
+
+    #[test]
+    fn cloning_an_empty_remote_lands_on_main() {
+        let t = tempfile::tempdir().unwrap();
+        let src = t.path().join("src");
+        // As a hosting service has it before the first push: no commits, so no branches.
+        Repository::init_bare(&src).unwrap();
+        for (name, shallow) in [("full", false), ("latest", true)] {
+            let dest = t.path().join(name);
+            clone_repo(src.to_str().unwrap(), &dest, None, true, None, shallow, Arc::new(AtomicBool::new(false)), noop()).unwrap();
+            let s = status(&dest).unwrap();
+            assert!(s.unborn, "{name}");
+            assert_eq!(s.branch.as_deref(), Some("main"), "{name}");
+            assert!(!s.shallow, "{name}: nothing to be shallow about");
+
+            // The first commit is on main and can be pushed there.
+            let repo = Repository::open(&dest).unwrap();
+            fs::write(dest.join("a.txt"), "1").unwrap();
+            commit_all(&repo, "first");
+            assert_eq!(repo.head().unwrap().name().unwrap(), "refs/heads/main", "{name}");
+        }
     }
 
     /// Real HTTPS clone from GitHub through the bundled libgit2 (WinHTTP on Windows).
