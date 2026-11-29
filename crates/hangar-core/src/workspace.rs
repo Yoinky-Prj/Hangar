@@ -80,6 +80,69 @@ pub fn section_dir(root: &Path, s: Section) -> PathBuf {
     root.join(s.dir_name())
 }
 
+/// A clone or an import is built under this name, next to where it will live, and renamed
+/// when it is whole ([`place_incoming`]). So a project folder is never half there: if Hangar
+/// dies partway, what is left has this name, isn't listed, and goes at the next scan
+/// ([`clear_incoming`]). Next to its place rather than under `.hangar`: a section folder can
+/// be a link to another drive, and a rename doesn't cross drives.
+const INCOMING_PREFIX: &str = ".hangar-incoming-";
+
+/// The name of the folder job `job_id` builds its project in.
+pub fn incoming_name(job_id: &str) -> String {
+    format!("{INCOMING_PREFIX}{}", crate::naming::sanitize_component(job_id))
+}
+
+/// That folder, in `section`.
+pub fn incoming_dir(root: &Path, section: Section, job_id: &str) -> PathBuf {
+    section_dir(root, section).join(incoming_name(job_id))
+}
+
+fn is_incoming(name: &std::ffi::OsStr) -> bool {
+    name.to_string_lossy().starts_with(INCOMING_PREFIX)
+}
+
+/// Move a finished clone or import from its incoming folder to `dest`. If that can't be done
+/// the incoming folder is removed, so nothing half done is left either way.
+pub fn place_incoming(incoming: &Path, dest: &Path) -> AppResult<()> {
+    let name = || dest.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    if dest.exists() {
+        let _ = crate::git::remove_dir_all_force(incoming);
+        return Err(msg(format!("\"{}\" was created here meanwhile. Nothing was changed; try again under another name.", name())));
+    }
+    // A virus scanner or the search indexer may still hold a file it has just seen: Windows
+    // then refuses the rename for a moment.
+    let mut tries = 0;
+    loop {
+        match fs::rename(incoming, dest) {
+            Ok(()) => return Ok(()),
+            Err(_) if tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+            Err(e) => {
+                let _ = crate::git::remove_dir_all_force(incoming);
+                return Err(io_ctx(e, "finish", dest));
+            }
+        }
+    }
+}
+
+/// Remove what an interrupted clone or import left in the section folders. `running` says
+/// whether a folder name belongs to a job that is still at work (it is then left alone).
+pub fn clear_incoming(root: &Path, running: &dyn Fn(&str) -> bool) {
+    for s in Section::ALL {
+        let Ok(rd) = fs::read_dir(section_dir(root, s)) else { continue };
+        for ent in rd.flatten() {
+            let name = ent.file_name();
+            if is_incoming(&name) && !running(&name.to_string_lossy()) {
+                if let Err(e) = crate::git::remove_dir_all_force(&ent.path()) {
+                    crate::logfile::note(format!("Couldn't remove the unfinished {}: {e}", ent.path().display()));
+                }
+            }
+        }
+    }
+}
+
 pub fn is_workspace(root: &Path) -> bool {
     ws_dir(root).join(WS_FILE).is_file()
 }
@@ -126,7 +189,11 @@ pub fn summarize(path: &str) -> WorkspaceSummary {
             .into_iter()
             .map(|s| {
                 fs::read_dir(section_dir(root, s))
-                    .map(|rd| rd.flatten().filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false)).count())
+                    .map(|rd| {
+                        rd.flatten()
+                            .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false) && !is_incoming(&e.file_name()))
+                            .count()
+                    })
                     .unwrap_or(0)
             })
             .sum();
@@ -258,6 +325,10 @@ pub fn scan(root: &Path) -> AppResult<Vec<ProjectEntry>> {
         let Ok(rd) = fs::read_dir(&dir) else { continue };
         for ent in rd.flatten() {
             let path = ent.path();
+            // Not a project: a clone or import still being built (or what one left).
+            if is_incoming(&ent.file_name()) {
+                continue;
+            }
             if !ent.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                 continue;
             }
@@ -573,6 +644,51 @@ mod tests {
         let prev = find_previous(&root, &remote.key()).unwrap();
         assert_eq!(prev.id, m.id);
         assert_eq!(prev.categories, vec!["cat".to_string()]);
+    }
+
+    #[test]
+    fn what_a_cut_off_clone_left_is_not_a_project_and_is_cleared() {
+        let (_t, root) = ws();
+        let stale = incoming_dir(&root, Section::Projects, "job-1");
+        let live = incoming_dir(&root, Section::Reference, "job-2");
+        for d in [&stale, &live] {
+            fs::create_dir_all(d.join("src")).unwrap();
+            fs::write(d.join("src/a.txt"), "half").unwrap();
+        }
+        let real = section_dir(&root, Section::Projects).join("real");
+        fs::create_dir_all(&real).unwrap();
+
+        // Neither is listed or counted.
+        let listed: Vec<String> = scan(&root).unwrap().into_iter().map(|p| p.folder).collect();
+        assert_eq!(listed, vec!["real".to_string()]);
+        assert_eq!(summarize(&root.to_string_lossy()).projects, 1);
+
+        // The one whose job is still running stays; the other goes.
+        let running = incoming_name("job-2");
+        clear_incoming(&root, &|name| name == running);
+        assert!(!stale.exists());
+        assert!(live.join("src/a.txt").exists());
+        assert!(real.exists());
+    }
+
+    #[test]
+    fn a_finished_clone_is_moved_into_place_or_removed() {
+        let (_t, root) = ws();
+        let incoming = incoming_dir(&root, Section::Projects, "job");
+        fs::create_dir_all(&incoming).unwrap();
+        fs::write(incoming.join("a.txt"), "x").unwrap();
+        let dest = section_dir(&root, Section::Projects).join("proj");
+        place_incoming(&incoming, &dest).unwrap();
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), "x");
+        assert!(!incoming.exists());
+
+        // Someone made a folder of that name meanwhile: it is left alone, and nothing half
+        // done stays behind.
+        fs::create_dir_all(&incoming).unwrap();
+        let e = place_incoming(&incoming, &dest).unwrap_err();
+        assert!(e.to_string().contains("was created here meanwhile"), "{e}");
+        assert!(!incoming.exists());
+        assert_eq!(fs::read_to_string(dest.join("a.txt")).unwrap(), "x");
     }
 
     #[test]

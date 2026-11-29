@@ -138,7 +138,7 @@ impl Hangar {
         }
     }
 
-    /// A clone or import is running (they leave half-copied folders if cut off).
+    /// A clone or import is running.
     pub fn busy(&self) -> bool {
         !self.jobs.lock().unwrap().is_empty()
     }
@@ -273,6 +273,10 @@ impl Hangar {
 
     /// **Blocks.** Every project folder in Projects, Reference and .archive.
     pub fn scan_projects(&self, root: &str) -> AppResult<Vec<ProjectEntry>> {
+        // First: what a clone or import left when Hangar was cut off in the middle of it.
+        // Those of the jobs running now are still being built.
+        let running: Vec<String> = self.jobs.lock().unwrap().keys().map(|id| workspace::incoming_name(id)).collect();
+        workspace::clear_incoming(Path::new(root), &|name| running.iter().any(|r| r == name));
         workspace::scan(Path::new(root))
     }
 
@@ -459,6 +463,9 @@ impl Hangar {
         workspace::ensure_name_free(&root, &folder)?;
         let dest = workspace::section_dir(&root, args.section).join(&folder);
 
+        // Built under another name next to `dest` and moved there when it is whole, so a
+        // clone that is cut off never looks like a project (workspace::incoming_dir).
+        let incoming = workspace::incoming_dir(&root, args.section, job_id);
         let cancel = self.start_job(job_id);
         let on = self.job_progress(job_id);
         let url = r.clone_url();
@@ -466,8 +473,12 @@ impl Hangar {
         let recurse = args.recurse_submodules;
         let branch = args.branch.clone();
         let shallow = args.shallow;
-        let result =
-            blocking(move || git::clone_repo(&url, &dest2, token, recurse, branch.as_deref(), shallow, cancel, on)).await;
+        let result = blocking(move || {
+            let _ = git::remove_dir_all_force(&incoming);
+            git::clone_repo(&url, &incoming, token, recurse, branch.as_deref(), shallow, cancel, on)?;
+            workspace::place_incoming(&incoming, &dest2)
+        })
+        .await;
         self.end_job(job_id);
         result?;
 
@@ -533,10 +544,19 @@ impl Hangar {
         workspace::ensure_name_free(&root, &folder)?;
         let dest = workspace::section_dir(&root, args.section).join(&folder);
 
+        // Copied under another name next to `dest` and moved there when it is whole, as a
+        // clone is (workspace::incoming_dir).
+        let incoming = workspace::incoming_dir(&root, args.section, job_id);
         let cancel = self.start_job(job_id);
         let on = self.job_progress(job_id);
         let (src2, dest2, skip) = (src.clone(), dest.clone(), args.skip_regenerable);
-        let result = blocking(move || importer::copy_project(&src2, &dest2, skip, cancel, on)).await;
+        let result = blocking(move || {
+            let _ = git::remove_dir_all_force(&incoming);
+            let report = importer::copy_project(&src2, &incoming, skip, cancel, on)?;
+            workspace::place_incoming(&incoming, &dest2)?;
+            Ok(report)
+        })
+        .await;
         self.end_job(job_id);
         let report = result?;
 

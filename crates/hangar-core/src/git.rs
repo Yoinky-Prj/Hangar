@@ -1002,6 +1002,31 @@ mod tests {
         assert!(!s.moved);
     }
 
+    /// A clone is built under another name and renamed when done (workspace::place_incoming):
+    /// nothing in it may depend on the folder's own path.
+    #[test]
+    fn a_clone_with_submodules_still_works_after_its_folder_is_renamed() {
+        let t = tempfile::tempdir().unwrap();
+        let (_src, parent) = parent_with_submodule(t.path());
+        let incoming = t.path().join(".hangar-incoming-job");
+        clone_repo(parent.to_str().unwrap(), &incoming, None, true, None, false, Arc::new(AtomicBool::new(false)), noop()).unwrap();
+        let dest = t.path().join("clone");
+        crate::workspace::place_incoming(&incoming, &dest).unwrap();
+        assert!(!incoming.exists());
+
+        let st = status(&dest).unwrap();
+        assert_eq!(st.branch.as_deref(), Some("main"));
+        assert_eq!(st.modified + st.staged + st.untracked, 0);
+        let s = &submodules(&dest).unwrap()[0];
+        assert!(s.initialized);
+        let sub = s.status.as_ref().unwrap();
+        assert_eq!(sub.branch.as_deref(), Some("main"));
+        assert_eq!(sub.last_commit.as_ref().unwrap().summary, "lib v1");
+        assert_eq!(fs::read_to_string(dest.join("libs/lib/lib.txt")).unwrap(), "v1");
+        // The submodule's own repository opens from where it now is.
+        Repository::open(dest.join("libs/lib")).unwrap();
+    }
+
     #[test]
     fn attach_keeps_the_pinned_commit_when_branch_moved_on() {
         let t = tempfile::tempdir().unwrap();

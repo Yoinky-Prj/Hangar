@@ -190,6 +190,12 @@ Inside each workspace (all handled by the `workspace` and `meta` modules):
 folders `Projects`, `Reference`, `.archive`, and per project
 `.hangar/project.json` (kept out of git through `.git/info/exclude`).
 
+A clone or an import is built in its section folder under the name
+`.hangar-incoming-<job id>` and renamed to the project's folder when it is
+whole (`workspace::place_incoming`), so a project folder is never half there.
+What a job left when Hangar was cut off is never listed as a project and is
+removed by the next `scan_projects` (`workspace::clear_incoming`).
+
 ### Testing without touching the real app
 
 The user's real workspace, settings and GitHub sign-in must stay untouched
