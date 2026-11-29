@@ -65,6 +65,9 @@ jobs:
         run: cargo test
 
       # From app/, so app/.cargo/config.toml gives rustc the stack the generated UI needs.
+      # Without the widget gallery, which no test uses: a sixth less generated UI to compile.
       - name: Test the app
         working-directory: app
+        env:
+          HANGAR_GALLERY: "0"
         run: cargo test
