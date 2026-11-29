@@ -263,6 +263,31 @@ export component AboutTab {
                     text: AboutApi.error;
                 }
             }
+            // The log (not in React): where Hangar writes what went wrong out of sight.
+            Rectangle {
+                height: 14px;
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    HintText {
+                        text: "If Hangar ever closes unexpectedly, or something fails in the background, the details are in its log.";
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    Button {
+                        text: "Open log";
+                        icon: Icons.external-link;
+                        size: ButtonSize.small;
+                        clicked => {
+                            AboutApi.open-log();
+                        }
+                    }
+                }
+            }
         }
     }
 }

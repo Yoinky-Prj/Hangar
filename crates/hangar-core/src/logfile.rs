@@ -165,6 +165,19 @@ pub fn path() -> Option<PathBuf> {
     LOG.get().map(Log::file)
 }
 
+/// Open the log in the program Windows opens `.log` files with. `Ok(false)`: there is no log
+/// yet, because nothing was ever written to it.
+pub fn open() -> crate::AppResult<bool> {
+    let Some(file) = path() else {
+        return Err(crate::error::msg("There is no log: Hangar has no folder for its own files here."));
+    };
+    if !file.is_file() {
+        return Ok(false);
+    }
+    open::that_detached(&file).map_err(|e| crate::error::msg(format!("Couldn't open {}: {e}", file.display())))?;
+    Ok(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -179,4 +179,13 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
             ctx.toast_error(e);
         }
     });
+    let c = Rc::downgrade(ctx);
+    api.on_open_log(move || {
+        let Some(ctx) = c.upgrade() else { return };
+        match core::logfile::open() {
+            Ok(true) => {}
+            Ok(false) => ctx.toast(crate::shell::ToastKind::Info, "The log is empty: nothing has gone wrong so far."),
+            Err(e) => ctx.toast_error(e),
+        }
+    });
 }

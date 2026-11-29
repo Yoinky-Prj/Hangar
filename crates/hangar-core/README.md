@@ -175,7 +175,8 @@ build has no console, and a panic ends it at once. `logfile::init` installs a
 panic hook that writes the message, the place and the version; `logfile::note`
 adds a line for a failure that has no window to show it in (the jump list, the
 hourly update check); `logfile::take_crash` returns the last panic's entry
-once, so the next start can say so. The file starts over at 256 KB, keeping
+once, so the next start can say so; `logfile::open` opens the file in the
+program Windows uses for `.log` files. The file starts over at 256 KB, keeping
 the old one. A crash outside Rust (inside libgit2) or a stack overflow doesn't
 run the hook and leaves nothing.
 
