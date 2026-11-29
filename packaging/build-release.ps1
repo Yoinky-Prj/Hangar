@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
 Packs a built hangar.exe into Hangar's three release assets, named and shaped
-as the Tauri release workflow makes them today:
+as the Tauri releases' were:
 
   Hangar_X.Y.Z_x64-setup.exe     the installer (installer.nsi); installed copies update from it
   Hangar_X.Y.Z_x64-portable.exe  the exe itself
@@ -48,7 +48,7 @@ Set-StrictMode -Version Latest
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "The version must look like 1.2.3 (got '$Version')." }
 $Exe = (Resolve-Path -LiteralPath $Exe).Path
 
-# Same check the release workflow makes for Tauri, which sets the version from the tag.
+# The exe must report the version it is released as (a release's build sets it from the tag).
 $exeVersion = (Get-Item -LiteralPath $Exe).VersionInfo.ProductVersion
 if ($exeVersion) {
     if ($exeVersion -notmatch "^$([regex]::Escape($Version))(\.0)?([+-].*)?$") {

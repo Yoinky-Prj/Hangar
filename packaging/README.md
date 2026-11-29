@@ -58,10 +58,10 @@ Tauri's `nsis_tauri_utils.dll` removed). `build-release.ps1` looks for
    machine that is where it is, under `Claude_pzs8sxrjxfjjc`;
 4. `makensis` on PATH, then `Program Files (x86)\NSIS`.
 
-The release build downloads the exact zip Tauri's bundler uses
+Releases are packaged with the exact zip Tauri's bundler uses
 (`tauri-apps/binary-releases`, `nsis-3.13.zip`, SHA-1
 `DB14F8AF2EA346B786C6AE19343F61AAF5E09B8E`, the hash pinned in
-tauri-bundler 2.10.6) and checks it.
+tauri-bundler 2.10.6), checked against that hash.
 
 ## How an existing install upgrades
 
@@ -183,7 +183,7 @@ The installer can only match Tauri's layout; these are the app's side of it:
 - It sets the AppUserModelID `io.hangar.desktop` (as `jumplist.rs` does), the
   ID on the shortcuts, so its windows group with the Start menu and taskbar
   pins; pins keep working because the exe path doesn't change.
-- It reports the release's version (the release workflow writes the tag into
+- It reports the release's version (a release's build writes the tag into
   `app/Cargo.toml`, for `CARGO_PKG_VERSION`), and has a `VERSIONINFO` resource
   with that version too (`app/assets/hangar.rc`, filled in by `build.rs`), so
   `build-release.ps1` catches a mismatch.
@@ -252,10 +252,8 @@ Store writes through.
 
 ## The first Slint release
 
-1. The release workflow became the former `release-slint.yml.draft` (done at
-   the cut-over).
-2. Publish the first Slint release as usual. Installed Tauri copies find it
+1. Publish the first Slint release as usual. Installed Tauri copies find it
    through `latest.json` and update with their own code, which is the code
    already shipped: the installer must keep working with exactly `/S /UPDATE`
    and `/P /UPDATE /R`, `uninstall.exe` next to `hangar.exe`, and exit code 0.
-3. Keep the asset names and `latest.json`'s fields; Tauri copies parse them.
+2. Keep the asset names and `latest.json`'s fields; Tauri copies parse them.

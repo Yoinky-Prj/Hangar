@@ -1,5 +1,5 @@
 // hangar.exe's resources. build.rs fills in the @...@ values (the icon's full path and the
-// Cargo version, which the release workflow sets from the tag) and compiles a copy.
+// Cargo version, which a release's build sets from its tag) and compiles a copy.
 // The icon must stay the first icon resource: shortcuts and the uninstall entry use
 // hangar.exe,0. The version block has the fields the Tauri build's had, so
 // packaging/build-release.ps1 can check the exe's ProductVersion against the release.

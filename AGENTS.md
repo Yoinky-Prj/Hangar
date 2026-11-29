@@ -24,7 +24,7 @@ app/                     package hangar (a Cargo workspace with app/ui)
   ui/                    package hangar-ui: the .slint files (areas/, kit/, shell/, theme.slint)
 crates/hangar-core/src/  git.rs, branches.rs, github.rs, workspace.rs, updates.rs, settings.rs ...
 packaging/               installer.nsi, build-release.ps1, test/
-.github/workflows/build.yml   builds every push to main and every pull request; nothing else
+.github/workflows/build.yml   builds every push to main and every pull request
 ```
 
 The READMEs cite "shared notes" (`build-speed.md`, `p1-*.md`, `phase2-integration.md`,
@@ -76,7 +76,9 @@ cd ..\crates\hangar-core; cargo test   # the backend's tests
   (`packaging/README.md`, "What the Slint app must keep").
 - **Don't bump the version.** `version` in `app/Cargo.toml` is not the released version: a
   release's build writes its tag there.
-- **The workflow only builds.** Don't add release or publishing steps to it.
+- **A push must build.** `.github/workflows/build.yml` builds the release exe on every push
+  to main and every pull request; check with `cargo build --release` when a change could
+  break only that (the gallery and the debug-only switches aren't in it).
 - **Two lock files.** `crates/hangar-core/Cargo.lock` stays in step with `app/Cargo.lock`: no
   package in both at different versions.
 - **Generated files are generated.** `ui/icons/**` and `ui/kit/icons.slint` come from

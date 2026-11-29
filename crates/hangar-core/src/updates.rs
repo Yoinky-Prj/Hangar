@@ -4,9 +4,9 @@
 //! it in update mode. The standalone exe and dev
 //! builds never update themselves.
 //!
-//! `latest.json` is a release file (written by the release workflow), not the
-//! GitHub API: the API allows only 60 requests an hour per IP address without
-//! sign-in, which a shared network uses up quickly.
+//! `latest.json` is a release file (written when the release is packaged),
+//! not the GitHub API: the API allows only 60 requests an hour per IP address
+//! without sign-in, which a shared network uses up quickly.
 //!
 //! There's no signature check: the installer is trusted because it is the one
 //! attached to this repository's latest GitHub release, fetched over HTTPS.
@@ -34,8 +34,8 @@ const RECHECK: Duration = Duration::from_secs(60 * 60);
 /// After a failed check (offline, say), try again sooner.
 const RETRY: Duration = Duration::from_secs(10 * 60);
 
-/// This build's release notes and publish date. The release workflow sets them
-/// at build time, so About can show them offline; a local build has none.
+/// This build's release notes and publish date. They are set when a release is
+/// built, so About can show them offline; a local build has none.
 const NOTES: Option<&str> = option_env!("HANGAR_RELEASE_NOTES");
 const RELEASED: Option<&str> = option_env!("HANGAR_RELEASE_DATE");
 
@@ -43,7 +43,7 @@ fn non_empty(s: Option<&str>) -> Option<String> {
     s.map(str::trim).filter(|s| !s.is_empty()).map(String::from)
 }
 
-/// What the release workflow writes to `latest.json`.
+/// `latest.json`, as packaging/build-release.ps1 writes it.
 #[derive(Deserialize)]
 struct Latest {
     version: String,
@@ -74,8 +74,8 @@ pub(crate) struct Pending {
 /// found last, if any.
 pub struct Updater {
     http: reqwest::Client,
-    /// The running version (the Tauri app's `package_info().version`, which
-    /// the release workflow sets from the tag).
+    /// The running version (the app's Cargo version, which a release's build
+    /// sets from its tag).
     current: String,
     pending: Mutex<Option<Pending>>,
     /// Wakes the checker before its timer runs out.
@@ -345,7 +345,7 @@ fn wait_for_exit(_pid: u32, _limit: Duration) {}
 mod tests {
     use super::*;
 
-    /// Parses `latest.json` as the release workflow writes it.
+    /// Parses `latest.json` as build-release.ps1 writes it.
     fn latest(version: &str) -> Latest {
         serde_json::from_value(serde_json::json!({
             "version": version,

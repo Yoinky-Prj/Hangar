@@ -59,10 +59,9 @@ hangar.watch_for_updates(tokio_runtime.handle().clone());   // installed builds 
 jumplist::tag_window(hwnd);        // the window's Win32 HWND as isize
 ```
 
-- `APP_VERSION` is what updates compare against: the Tauri app passes
-  `package_info().version`, which the release workflow sets from the tag
-  (`--config release.conf.json`). The Slint app needs the same value from its
-  own build (the packaging work decides how).
+- `APP_VERSION` is what updates compare against: the app passes its Cargo
+  version (`CARGO_PKG_VERSION`), which a release's build sets from the
+  release's tag.
 - `enable_long_paths` writes `<config>\git\config` (`core.longpaths = true`)
   and points libgit2's XDG config level at it, once per process. Only the
   process that keeps running should call it; the Tauri app does it in
