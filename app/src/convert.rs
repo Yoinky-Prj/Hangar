@@ -43,6 +43,8 @@ pub fn hex_color(hex: &str) -> Color {
     let h = hex.trim().trim_start_matches('#');
     let p = |s: &str| u8::from_str_radix(s, 16).ok();
     let rgb = match h.len() {
+        // Not hex digits anyway, and slicing by bytes would cut a character in two (a panic).
+        _ if !h.is_ascii() => (None, None, None),
         6 => (p(&h[0..2]), p(&h[2..4]), p(&h[4..6])),
         3 => (p(&h[0..1].repeat(2)), p(&h[1..2].repeat(2)), p(&h[2..3].repeat(2))),
         _ => (None, None, None),
@@ -461,6 +463,12 @@ mod tests {
     fn hex() {
         assert_eq!(hex_color("#ff0000"), Color::from_rgb_u8(255, 0, 0));
         assert_eq!(hex_color("#0f0"), Color::from_rgb_u8(0, 255, 0));
+        // Anything else is the accent blue, including text whose bytes add up to 6 or 3
+        // without being 6 or 3 characters (a hand-edited workspace.json).
+        let accent = Color::from_rgb_u8(0x25, 0x63, 0xeb);
+        assert_eq!(hex_color("blue"), accent);
+        assert_eq!(hex_color("a€bc"), accent);
+        assert_eq!(hex_color("#é0"), accent);
     }
 
     #[test]
