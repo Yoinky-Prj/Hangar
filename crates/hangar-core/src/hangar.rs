@@ -697,16 +697,12 @@ mod tests {
 
     #[test]
     fn job_progress_goes_to_the_sink_with_its_id() {
-        let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+        let seen: Arc<Mutex<Vec<Event>>> = Arc::default();
         let sink = seen.clone();
-        let h = Hangar::new(
-            test_paths(),
-            "0.1.0",
-            Arc::new(move |e: Event| sink.lock().unwrap().push(format!("{} {:?}", e.name(), e))),
-        );
+        let h = Hangar::new(test_paths(), "0.1.0", Arc::new(move |e: Event| sink.lock().unwrap().push(e)));
         (h.job_progress("j7"))(git::JobProgress { stage: "receiving".into(), current: 1, total: 2, bytes: 3, detail: None });
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
-        assert!(seen[0].starts_with("job-progress ") && seen[0].contains("\"j7\""), "{seen:?}");
+        assert!(matches!(&seen[0], Event::JobProgress(j) if j.job_id == "j7" && j.progress.current == 1), "{seen:?}");
     }
 }

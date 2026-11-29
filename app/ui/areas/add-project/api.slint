@@ -42,7 +42,7 @@ export global AddProjectApi {
     // progressPct(progress) / 100 (-1 = indeterminate)
     in-out property <string> progress-label: "Starting…";
     in-out property <float> progress-value: -1;
-    // The running job's last job-progress event (as React keeps it).
+    // The running job's last JobProgress event (as React kept it).
     in-out property <JobProgress> progress;
 
     // ---- sharedFields() ----

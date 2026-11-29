@@ -28,7 +28,7 @@ fn set_available(app: &AppWindow, found: Option<&core::updates::UpdateInfo>) {
 
 pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
     // Debug test mode: a status a development build can't have (see testing.rs). The shell
-    // re-reads the real status on each update-available event; keep the fake `installed`.
+    // re-reads the real status on each UpdateAvailable event; keep the fake `installed`.
     if let Some(fake) = testing::update_status() {
         let g = app.global::<App>();
         let installed = fake.installed;
@@ -85,7 +85,7 @@ pub fn install(ctx: &Rc<Ctx>, app: &AppWindow) {
             }
         });
     }
-    // update-progress / update-installing
+    // UpdateProgress / UpdateInstalling
     let weak = app.as_weak();
     ctx.bridge.on_event(move |e| {
         let Some(app) = weak.upgrade() else { return };

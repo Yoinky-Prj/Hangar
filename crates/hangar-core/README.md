@@ -106,12 +106,12 @@ thread the work runs on (the blocking pool, the update checker's own thread,
 a runtime worker), never the UI thread, so forward each event to the UI's
 event loop.
 
-| `Event` | Tauri event | When | Payload the React UI gets |
-| --- | --- | --- | --- |
-| `JobProgress(JobEvent)` | `job-progress` | during `clone_repo` / `import_project`, at most every 120 ms | `{ jobId, stage, current, total, bytes, detail }` |
-| `UpdateAvailable(UpdateInfo)` | `update-available` | the hourly checker finds a new version (once per version), or `check_for_update` finds one | `{ version, notes, date }` |
-| `UpdateProgress { done, total }` | `update-progress` | while `install_update` downloads the installer | `[done, total]` |
-| `UpdateInstalling` | `update-installing` | the download is done and the installer runs | `null` |
+| `Event` | When |
+| --- | --- |
+| `JobProgress(JobEvent)` | during `clone_repo` / `import_project`, at most every 120 ms; `JobEvent` is `{ job_id, progress: { stage, current, total, bytes, detail } }` |
+| `UpdateAvailable(UpdateInfo)` | the hourly checker finds a new version (once per version), or `check_for_update` finds one |
+| `UpdateProgress { done, total }` | while `install_update` downloads the installer |
+| `UpdateInstalling` | the download is done and the installer runs |
 
 `stage` is `"receiving"` or `"resolving"` for a clone (`current` / `total`
 objects or deltas, `bytes` received, `detail` names the submodule while one

@@ -145,7 +145,7 @@ export global UpdateApi {
     // The dialog's instances (src/shell/layers.rs).
     in-out property <[Layer]> layers;
     in-out property <UpdatePhase> phase: UpdatePhase.ask;
-    // update-progress: bytes done and total (-1 = unknown).
+    // UpdateProgress: bytes done and total (-1 = unknown).
     in-out property <float> done;
     in-out property <float> total: -1;
     in-out property <string> error;
