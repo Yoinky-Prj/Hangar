@@ -153,10 +153,19 @@ pub enum Stored<T> {
 /// Read one of Hangar's JSON files, telling "not there" from "can't be read" from "not
 /// ours": only the first means there is nothing to lose by saving over it.
 pub fn read_stored<T: serde::de::DeserializeOwned>(path: &Path) -> Stored<T> {
-    let text = match fs::read_to_string(path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Stored::Missing,
-        Err(e) => return Stored::Unreadable(e),
+    // A file another program has open for a moment (a virus scanner, a backup) is usually
+    // free again at once: try a few times before calling it unreadable.
+    let mut tries = 0;
+    let text = loop {
+        match fs::read_to_string(path) {
+            Ok(text) => break text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Stored::Missing,
+            Err(e) if tries == 3 => return Stored::Unreadable(e),
+            Err(_) => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(40));
+            }
+        }
     };
     match serde_json::from_str(&text) {
         Ok(value) => Stored::Found(value),

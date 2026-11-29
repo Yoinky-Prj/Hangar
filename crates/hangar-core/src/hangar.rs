@@ -252,14 +252,23 @@ impl Hangar {
 
     pub fn init_workspace(&self, path: &str) -> AppResult<WorkspaceView> {
         let config = workspace::init_workspace(Path::new(path))?;
-        settings::remember_workspace(&self.paths, path)?;
+        self.remember_workspace(path);
         Ok(WorkspaceView { root: path.to_string(), config })
     }
 
     pub fn open_workspace(&self, path: &str) -> AppResult<WorkspaceView> {
         let config = workspace::load_config(Path::new(path))?;
-        settings::remember_workspace(&self.paths, path)?;
+        self.remember_workspace(path);
         Ok(WorkspaceView { root: path.to_string(), config })
+    }
+
+    /// Add the workspace to the settings and make it the one a plain start reopens. When
+    /// the settings can't be read right now they are left alone, and the workspace opens all
+    /// the same: it just isn't remembered this time (the log says so).
+    fn remember_workspace(&self, path: &str) {
+        if let Err(e) = settings::remember_workspace(&self.paths, path) {
+            crate::logfile::note(format!("The workspace {path} is open but wasn't remembered: {e}"));
+        }
     }
 
     /// **Blocks.** Every project folder in Projects, Reference and .archive.
