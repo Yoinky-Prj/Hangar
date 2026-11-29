@@ -72,8 +72,10 @@ cd ..\crates\hangar-core; cargo test   # the backend's tests
 - **Installed copies must keep working.** They update themselves with the code they already
   have, so these don't change without a migration: the exe name `hangar.exe`, the identifier
   `io.hangar.desktop`, the settings and workspace file formats, the release file names, the
-  fields of `latest.json`, the installer's switches and registry values
-  (`packaging/README.md`, "What the Slint app must keep").
+  fields of `latest.json`, the update key (`crates/hangar-core/update-key.pub`:
+  add a key, never swap it) and what its signature covers, the installer's
+  switches and registry values (`packaging/README.md`, "What the Slint app must
+  keep").
 - **Don't bump the version.** `version` in `app/Cargo.toml` is not the released version: a
   release's build writes its tag there.
 - **A push must build and pass the tests.** `.github/workflows/build.yml` builds the release

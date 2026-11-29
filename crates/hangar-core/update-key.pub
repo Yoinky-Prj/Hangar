@@ -1,0 +1,3 @@
+# The public half of the key that signs Hangar's updates (packaging/update-key.mjs).
+# Built into the app: it installs an update only if one of these keys signed it.
+mFqP2j+SqDLE9L7K3gbqv77G8nPiTrXlH8DLdr9ZREg=

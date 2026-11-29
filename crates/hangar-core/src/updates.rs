@@ -8,8 +8,11 @@
 //! not the GitHub API: the API allows only 60 requests an hour per IP address
 //! without sign-in, which a shared network uses up quickly.
 //!
-//! There's no signature check: the installer is trusted because it is the one
-//! attached to this repository's latest GitHub release, fetched over HTTPS.
+//! An installer runs only if Hangar's update key signed it for the version
+//! `latest.json` names ([`signed_by`]): being attached to the latest release
+//! isn't enough, so whoever could publish a release still can't run code on
+//! installed copies. The key's public half is `update-key.pub`, built in;
+//! `packaging/update-key.mjs` makes the key and signs with it.
 //!
 //! The app owns one [`Updater`] (inside [`crate::Hangar`]): it calls
 //! [`finish_update`] first thing at startup, starts [`Updater::watch`] once,
@@ -17,8 +20,10 @@
 
 use crate::error::{msg, AppResult};
 use crate::events::{Event, EventSink};
+use base64::Engine as _;
+use ed25519_compact::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -30,6 +35,24 @@ const LATEST: &str = match option_env!("HANGAR_LATEST_RELEASE_URL") {
     Some(u) => u,
     None => "https://github.com/Yoinky-Prj/Hangar/releases/latest/download/latest.json",
 };
+/// Where an installer may come from: a release of this repository. (A test
+/// build that reads `latest.json` from a local server takes the installer
+/// from anywhere.)
+const DOWNLOADS: Option<&str> = match option_env!("HANGAR_LATEST_RELEASE_URL") {
+    Some(_) => None,
+    None => Some("https://github.com/Yoinky-Prj/Hangar/releases/download/"),
+};
+/// The public halves of the keys an update may be signed with, one per line
+/// (more than one only while moving to a new key). A test build can name its
+/// own.
+const KEYS: &str = match option_env!("HANGAR_UPDATE_PUBLIC_KEY") {
+    Some(k) => k,
+    None => include_str!("../update-key.pub"),
+};
+/// A signature covers this, the version, a line break, then the installer's
+/// bytes: with the version in it, an old installer can't be offered again as
+/// a newer release. `packaging/update-key.mjs` builds the same bytes.
+const SIGNED_PREFIX: &str = "hangar-update\n";
 const RECHECK: Duration = Duration::from_secs(60 * 60);
 /// After a failed check (offline, say), try again sooner.
 const RETRY: Duration = Duration::from_secs(10 * 60);
@@ -52,6 +75,9 @@ struct Latest {
     /// The installer.
     url: String,
     size: u64,
+    /// The update key's signature of this version of the installer, in
+    /// base64. Releases from before updates were signed have none.
+    signature: Option<String>,
 }
 
 #[derive(Serialize, Clone, PartialEq, Debug)]
@@ -68,6 +94,7 @@ pub(crate) struct Pending {
     info: UpdateInfo,
     url: String,
     size: u64,
+    signature: Signature,
 }
 
 /// The update checker's state: the running version and the newer release
@@ -105,13 +132,23 @@ fn download_dir() -> PathBuf {
     std::env::temp_dir().join("Hangar-update")
 }
 
-/// The release, if it's newer than `current`.
-fn newer(latest: &Latest, current: &str) -> Option<Pending> {
-    let version = semver::Version::parse(latest.version.trim_start_matches('v')).ok()?;
-    if version <= semver::Version::parse(current).ok()? {
-        return None;
+/// The release, if it's newer than `current`. A newer one that could never be
+/// installed is an error, said before anything is downloaded: its installer
+/// has no signature, or isn't in a place releases come from (`downloads`).
+fn newer(latest: &Latest, current: &str, downloads: Option<&str>) -> AppResult<Option<Pending>> {
+    let Ok(version) = semver::Version::parse(latest.version.trim_start_matches('v')) else { return Ok(None) };
+    match semver::Version::parse(current) {
+        Ok(current) if version > current => {}
+        _ => return Ok(None),
     }
-    Some(Pending {
+    let cant = |why: &str| msg(format!("Hangar {version} is out, but {why}, so Hangar won't install it. Nothing was downloaded."));
+    let Some(signature) = latest.signature.as_deref().and_then(parse_signature) else {
+        return Err(cant("its update isn't signed"));
+    };
+    if downloads.is_some_and(|from| !latest.url.starts_with(from)) {
+        return Err(cant("its installer isn't among Hangar's releases"));
+    }
+    Ok(Some(Pending {
         info: UpdateInfo {
             version: version.to_string(),
             notes: latest.notes.clone().filter(|n| !n.trim().is_empty()),
@@ -119,7 +156,46 @@ fn newer(latest: &Latest, current: &str) -> Option<Pending> {
         },
         url: latest.url.clone(),
         size: latest.size,
-    })
+        signature,
+    }))
+}
+
+/// A signature as `latest.json` holds it.
+fn parse_signature(text: &str) -> Option<Signature> {
+    let bytes = base64::engine::general_purpose::STANDARD.decode(text.trim()).ok()?;
+    Signature::from_slice(&bytes).ok()
+}
+
+/// The keys in a public key file: one per line, in base64; `#` starts a comment.
+fn parse_keys(text: &str) -> Vec<PublicKey> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .filter_map(|l| PublicKey::from_slice(&base64::engine::general_purpose::STANDARD.decode(l).ok()?).ok())
+        .collect()
+}
+
+/// Whether one of `keys` signed `installer` as `version`.
+fn signed_by(keys: &[PublicKey], version: &str, installer: &Path, signature: &Signature) -> AppResult<bool> {
+    let mut chunk = vec![0u8; 64 * 1024];
+    for key in keys {
+        let Ok(mut signed) = key.verify_incremental(signature) else { continue };
+        signed.absorb(SIGNED_PREFIX);
+        signed.absorb(version);
+        signed.absorb("\n");
+        let mut file = std::fs::File::open(installer)?;
+        loop {
+            let n = file.read(&mut chunk)?;
+            if n == 0 {
+                break;
+            }
+            signed.absorb(&chunk[..n]);
+        }
+        if signed.verify().is_ok() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl Updater {
@@ -163,7 +239,13 @@ impl Updater {
             None
         } else {
             let latest: Latest = res.error_for_status()?.json().await?;
-            newer(&latest, &self.current)
+            match newer(&latest, &self.current, DOWNLOADS) {
+                Ok(found) => found,
+                Err(e) => {
+                    *self.pending() = None;
+                    return Err(e);
+                }
+            }
         };
         let info = found.as_ref().map(|p| p.info.clone());
         *self.pending() = found;
@@ -225,11 +307,15 @@ impl Updater {
     }
 
     /// Downloads the installer (progress goes out as `UpdateProgress`), saving
-    /// it to a fixed name in the temp folder.
+    /// it to a fixed name in the temp folder, and checks its signature: what
+    /// comes back is safe to run.
     pub(crate) async fn download(&self, p: &Pending, events: &dyn EventSink) -> AppResult<PathBuf> {
-        let dir = download_dir();
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir)?;
+        self.download_to(&download_dir(), p, events, &parse_keys(KEYS)).await
+    }
+
+    async fn download_to(&self, dir: &Path, p: &Pending, events: &dyn EventSink, keys: &[PublicKey]) -> AppResult<PathBuf> {
+        let _ = std::fs::remove_dir_all(dir);
+        std::fs::create_dir_all(dir)?;
         let path = dir.join("Hangar-setup.exe");
 
         let mut res = self.http.get(&p.url).send().await?.error_for_status()?;
@@ -237,14 +323,30 @@ impl Updater {
         let mut out = std::fs::File::create(&path)?;
         let mut done: u64 = 0;
         while let Some(chunk) = res.chunk().await? {
-            out.write_all(&chunk)?;
             done += chunk.len() as u64;
+            // More than the release said: not its installer, so don't fill the disk with it.
+            if done > p.size {
+                break;
+            }
+            out.write_all(&chunk)?;
             events.emit(Event::UpdateProgress { done, total });
         }
         out.flush()?;
         drop(out);
-        if done != p.size {
-            return Err(msg(format!("The download stopped partway ({done} of {} bytes). Try again.", p.size)));
+        let refused = if done < p.size {
+            Some(format!("The download stopped partway ({done} of {} bytes). Try again.", p.size))
+        } else if done > p.size || !signed_by(keys, &p.info.version, &path, &p.signature)? {
+            crate::logfile::note(format!("The installer for {} at {} isn't the one Hangar's update key signed.", p.info.version, p.url));
+            Some(format!(
+                "The download isn't the Hangar {} that was signed, so it wasn't installed. Hangar is unchanged.",
+                p.info.version
+            ))
+        } else {
+            None
+        };
+        if let Some(why) = refused {
+            let _ = std::fs::remove_file(&path);
+            return Err(msg(why));
         }
         Ok(path)
     }
@@ -352,6 +454,24 @@ fn wait_for_exit(_pid: u32, _limit: Duration) {}
 mod tests {
     use super::*;
 
+    use ed25519_compact::{KeyPair, Seed};
+
+    /// The tests' signing key: the one made from 32 sevens, so anyone can make it again
+    /// (`the_script_signs_what_the_app_checks` has it as the script takes it).
+    fn test_key() -> KeyPair {
+        KeyPair::from_seed(Seed::new([7; 32]))
+    }
+
+    fn sign(key: &KeyPair, version: &str, installer: &[u8]) -> Signature {
+        let mut signed = format!("{SIGNED_PREFIX}{version}\n").into_bytes();
+        signed.extend_from_slice(installer);
+        key.sk.sign(signed, None)
+    }
+
+    fn base64(bytes: &[u8]) -> String {
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    }
+
     /// Parses `latest.json` as build-release.ps1 writes it.
     fn latest(version: &str) -> Latest {
         serde_json::from_value(serde_json::json!({
@@ -359,25 +479,157 @@ mod tests {
             "notes": "Notes",
             "pub_date": "2026-11-27T10:00:00Z",
             "url": format!("https://example.test/Hangar_{version}_x64-setup.exe"),
-            "size": 42
+            "size": 42,
+            "signature": base64(&sign(&test_key(), version, b"installer")[..])
         }))
         .expect("latest.json")
     }
 
+    fn offered(latest: &Latest, current: &str) -> Option<Pending> {
+        newer(latest, current, None).expect("a release that can be installed")
+    }
+
     #[test]
     fn offers_only_a_newer_release() {
-        let p = newer(&latest("0.2.0"), "0.1.0").expect("newer");
+        let p = offered(&latest("0.2.0"), "0.1.0").expect("newer");
         assert_eq!(p.info.version, "0.2.0");
         assert_eq!(p.info.notes.as_deref(), Some("Notes"));
         assert_eq!(p.info.date.as_deref(), Some("2026-11-27T10:00:00Z"));
         assert_eq!(p.url, "https://example.test/Hangar_0.2.0_x64-setup.exe");
         assert_eq!(p.size, 42);
 
-        assert!(newer(&latest("0.1.0"), "0.1.0").is_none(), "same version");
-        assert!(newer(&latest("0.0.9"), "0.1.0").is_none(), "older");
-        assert!(newer(&latest("0.10.0"), "0.9.0").is_some(), "numeric, not text, order");
-        assert!(newer(&latest("v0.2.0"), "0.1.0").is_some(), "a leading v is fine");
-        assert!(newer(&latest("soon"), "0.1.0").is_none(), "not a version");
+        assert!(offered(&latest("0.1.0"), "0.1.0").is_none(), "same version");
+        assert!(offered(&latest("0.0.9"), "0.1.0").is_none(), "older");
+        assert!(offered(&latest("0.10.0"), "0.9.0").is_some(), "numeric, not text, order");
+        assert!(offered(&latest("v0.2.0"), "0.1.0").is_some(), "a leading v is fine");
+        assert!(offered(&latest("soon"), "0.1.0").is_none(), "not a version");
+    }
+
+    #[test]
+    fn a_newer_release_must_be_signed_and_among_the_releases() {
+        let releases = Some("https://example.test/");
+        assert!(newer(&latest("0.2.0"), "0.1.0", releases).unwrap().is_some());
+
+        // No signature, or something that can't be one: an error, before any download.
+        let mut unsigned = latest("0.2.0");
+        unsigned.signature = None;
+        let e = newer(&unsigned, "0.1.0", releases).err().expect("refused").to_string();
+        assert!(e.contains("0.2.0") && e.contains("isn't signed"), "{e}");
+        unsigned.signature = Some("c2lnbmVk".into());
+        assert!(newer(&unsigned, "0.1.0", releases).is_err(), "too short to be a signature");
+        // An unsigned release that isn't newer is every release from before signing: no error.
+        assert!(newer(&unsigned, "0.2.0", releases).unwrap().is_none());
+
+        let mut elsewhere = latest("0.2.0");
+        elsewhere.url = "https://example.test.evil.test/Hangar_0.2.0_x64-setup.exe".into();
+        let e = newer(&elsewhere, "0.1.0", releases).err().expect("refused").to_string();
+        assert!(e.contains("isn't among Hangar's releases"), "{e}");
+        assert!(newer(&elsewhere, "0.1.0", None).unwrap().is_some(), "a test build takes any address");
+    }
+
+    #[test]
+    fn only_the_signed_installer_of_that_version_passes() {
+        let dir = tempfile::tempdir().unwrap();
+        let installer = dir.path().join("setup.exe");
+        // Longer than one read, so the pieces are joined right.
+        let bytes: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(&installer, &bytes).unwrap();
+        let key = test_key();
+        let other = KeyPair::from_seed(Seed::new([8; 32]));
+        let signature = sign(&key, "1.2.3", &bytes);
+
+        assert!(signed_by(&[key.pk], "1.2.3", &installer, &signature).unwrap());
+        assert!(signed_by(&[other.pk, key.pk], "1.2.3", &installer, &signature).unwrap(), "any accepted key");
+        assert!(!signed_by(&[key.pk], "1.2.4", &installer, &signature).unwrap(), "signed as another version");
+        assert!(!signed_by(&[other.pk], "1.2.3", &installer, &signature).unwrap(), "another key");
+        assert!(!signed_by(&[], "1.2.3", &installer, &signature).unwrap(), "no key");
+
+        let mut changed = bytes.clone();
+        changed[150_000] ^= 1;
+        std::fs::write(&installer, &changed).unwrap();
+        assert!(!signed_by(&[key.pk], "1.2.3", &installer, &signature).unwrap(), "one bit changed");
+    }
+
+    /// `packaging/update-key.mjs sign 1.2.3 <file>` printed this for a file holding
+    /// "not really an installer", with HANGAR_UPDATE_KEY set to the test key
+    /// (MC4CAQAwBQYDK2VwBCIEIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH). If the script
+    /// and the app ever built different bytes, every release would be refused.
+    #[test]
+    fn the_script_signs_what_the_app_checks() {
+        const PUBLIC: &str = "6kpsY+KcUgq+9VB7Ey7F+ZVHdq6+vnuSQh7qaRRG0iw=";
+        const SIGNATURE: &str = "roJ8Cqk6Sk1lmDf89n9fkNFHy4OypSjfdaVIF3tUgvTGHSyBcr/oJ9j7TlhVyfLhvcqbRm+k6Cwxg1ZALiQzDA==";
+        assert_eq!(base64(&test_key().pk[..]), PUBLIC, "the script and the app write a public key the same way");
+
+        let dir = tempfile::tempdir().unwrap();
+        let installer = dir.path().join("setup.exe");
+        std::fs::write(&installer, "not really an installer").unwrap();
+        let keys = parse_keys(&format!("# a comment\n\n  {PUBLIC}  \n"));
+        assert_eq!(keys.len(), 1);
+        assert!(signed_by(&keys, "1.2.3", &installer, &parse_signature(SIGNATURE).unwrap()).unwrap());
+    }
+
+    #[test]
+    fn an_update_key_is_built_in() {
+        let lines = KEYS.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).count();
+        assert!(lines >= 1, "update-key.pub has no key: no update could ever be installed");
+        assert_eq!(parse_keys(KEYS).len(), lines, "a line of update-key.pub isn't a key");
+    }
+
+    /// A local server that answers every request with `body`.
+    fn serve(body: Vec<u8>) -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut request = [0u8; 2048];
+                let _ = stream.read(&mut request);
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+                let _ = stream.write_all(&body);
+            }
+        });
+        format!("http://{address}/Hangar-setup.exe")
+    }
+
+    #[test]
+    fn a_download_is_kept_only_if_it_is_what_was_signed() {
+        let key = test_key();
+        let installer = b"the installer".to_vec();
+        let updater = Updater {
+            http: reqwest::Client::builder().no_proxy().build().unwrap(),
+            current: "0.1.0".into(),
+            pending: Mutex::new(None),
+            wake: Mutex::new(None),
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let dir = dir.path().join("update");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let quiet = |_: Event| {};
+        let pending = |served: &[u8], size: usize, version: &str| Pending {
+            info: UpdateInfo { version: version.into(), notes: None, date: None },
+            url: serve(served.to_vec()),
+            size: size as u64,
+            signature: sign(&key, "0.2.0", &installer),
+        };
+
+        let good = pending(&installer, installer.len(), "0.2.0");
+        let path = rt.block_on(updater.download_to(&dir, &good, &quiet, &[key.pk])).expect("the signed installer");
+        assert_eq!(std::fs::read(&path).unwrap(), installer);
+
+        // Each of these leaves no file behind to run.
+        let refused = |p: Pending, keys: &[PublicKey]| {
+            let e = rt.block_on(updater.download_to(&dir, &p, &quiet, keys)).err().expect("refused").to_string();
+            assert!(!dir.join("Hangar-setup.exe").exists(), "the refused download was kept");
+            e
+        };
+        let e = refused(pending(b"the imposter!", installer.len(), "0.2.0"), &[key.pk]);
+        assert!(e.contains("isn't the Hangar 0.2.0 that was signed"), "{e}");
+        refused(pending(&installer, installer.len(), "0.3.0"), &[key.pk]);
+        refused(pending(&installer, installer.len(), "0.2.0"), &[]);
+        let e = refused(pending(b"the installer and then some", installer.len(), "0.2.0"), &[key.pk]);
+        assert!(e.contains("isn't the Hangar 0.2.0 that was signed"), "longer than the release said: {e}");
+        let e = refused(pending(&installer, installer.len() + 5, "0.2.0"), &[key.pk]);
+        assert!(e.contains("stopped partway"), "{e}");
     }
 
     #[test]
@@ -388,8 +640,10 @@ mod tests {
 
     #[test]
     fn notes_and_date_are_optional() {
-        let l: Latest = serde_json::from_str(r#"{"version":"0.2.0","url":"https://example.test/x.exe","size":1}"#).expect("parse");
-        let p = newer(&l, "0.1.0").expect("newer");
+        let mut l: Latest = serde_json::from_str(r#"{"version":"0.2.0","url":"https://example.test/x.exe","size":1}"#).expect("parse");
+        assert!(l.signature.is_none());
+        l.signature = latest("0.2.0").signature;
+        let p = offered(&l, "0.1.0").expect("newer");
         assert!(p.info.notes.is_none() && p.info.date.is_none());
     }
 

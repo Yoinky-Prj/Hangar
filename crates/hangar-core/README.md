@@ -138,6 +138,16 @@ jobs apart by it.
 - `watch_for_updates(rt)` starts the hourly checker on a thread of its own
   (installed builds only); `check_for_update_soon()` wakes it (the Tauri app
   calls it when Hangar is started a second time).
+- A newer release is offered only if it could be installed: its `latest.json`
+  has the update key's signature and its installer is under this repository's
+  releases. Otherwise `check_for_update` fails with the reason (the hourly
+  check logs it once) and nothing is downloaded.
+- `install_update` runs the installer only after checking that the download
+  is the size `latest.json` gave and that one of the keys in `update-key.pub`
+  (built in) signed it as that version; a download that fails is deleted and
+  the call returns the reason. `packaging/README.md` ("Signed updates") has
+  the format and the key's handling. A test build can name its own feed and
+  key at compile time: `HANGAR_LATEST_RELEASE_URL`, `HANGAR_UPDATE_PUBLIC_KEY`.
 - `install_update(showing)` downloads, remembers `showing()` (the workspace
   the asking window shows, asked once the download is done) as the one to
   reopen, and runs the installer. `Ok(ExitForUpdate)` means **exit the
