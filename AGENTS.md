@@ -24,7 +24,7 @@ app/                     package hangar (a Cargo workspace with app/ui)
   ui/                    package hangar-ui: the .slint files (areas/, kit/, shell/, theme.slint)
 crates/hangar-core/src/  git.rs, branches.rs, github.rs, workspace.rs, updates.rs, settings.rs ...
 packaging/               installer.nsi, build-release.ps1, test/
-.github/workflows/build.yml   builds every push to main and every pull request
+.github/workflows/build.yml   builds and tests every push to main and every pull request
 ```
 
 The READMEs cite "shared notes" (`build-speed.md`, `p1-*.md`, `phase2-integration.md`,
@@ -76,9 +76,14 @@ cd ..\crates\hangar-core; cargo test   # the backend's tests
   (`packaging/README.md`, "What the Slint app must keep").
 - **Don't bump the version.** `version` in `app/Cargo.toml` is not the released version: a
   release's build writes its tag there.
-- **A push must build.** `.github/workflows/build.yml` builds the release exe on every push
-  to main and every pull request; check with `cargo build --release` when a change could
-  break only that (the gallery and the debug-only switches aren't in it).
+- **A push must build and pass the tests.** `.github/workflows/build.yml` builds the release
+  exe and runs both crates' tests on every push to main and every pull request. Run the tests
+  before committing, and `cargo build --release` when a change could break only that build
+  (the gallery and the debug-only switches aren't in it).
+- **What goes wrong unseen goes to the log.** A release build has no console: report a
+  failure the user can act on with a toast, and one that has no window to show it in with
+  `hangar_core::logfile::note`. Panics are written there by themselves
+  (`<config>\hangar.log`), and the next start says so.
 - **Two lock files.** `crates/hangar-core/Cargo.lock` stays in step with `app/Cargo.lock`: no
   package in both at different versions.
 - **Generated files are generated.** `ui/icons/**` and `ui/kit/icons.slint` come from

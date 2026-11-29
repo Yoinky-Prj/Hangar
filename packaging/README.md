@@ -10,7 +10,7 @@ every published release is made with it.
 | --- | --- |
 | `installer.nsi`, `utils.nsh` | The NSIS installer for a plain exe, adapted from Tauri's template |
 | `build-release.ps1` | exe + version -> the three release assets |
-| `../.github/workflows/build.yml` | builds `app/` on every push to main and every pull request |
+| `../.github/workflows/build.yml` | builds `app/` and runs the tests on every push to main and every pull request |
 | `test/test-installer.ps1` | Install / update / uninstall tests under a test identity |
 
 ## Building the release assets

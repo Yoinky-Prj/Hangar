@@ -1,7 +1,7 @@
-name: Build
+name: Build and test
 
-# Every push to main, and every pull request, builds Hangar for Windows (the Slint app, app/):
-# a check that it builds.
+# Every push to main, and every pull request, builds Hangar for Windows (the Slint app, app/)
+# as it ships, and runs the tests of the backend and of the app. Two jobs, side by side.
 
 on:
   push:
@@ -18,6 +18,7 @@ concurrency:
 
 jobs:
   windows:
+    name: Build
     runs-on: windows-latest
     defaults:
       run:
@@ -37,3 +38,33 @@ jobs:
 
       - name: Build
         run: cargo build --release --manifest-path app/Cargo.toml
+
+  test:
+    name: Test
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # The backend's tests build into its own target folder (it has its own lock file);
+          # the app's into app/target, unoptimized, beside nothing the Build job caches.
+          workspaces: |
+            crates/hangar-core -> target
+            app -> target
+          save-if: ${{ github.event_name == 'push' }}
+
+      # Not the three that reach GitHub (`-- --ignored`): a run shouldn't fail on the network.
+      - name: Test the backend
+        working-directory: crates/hangar-core
+        run: cargo test
+
+      # From app/, so app/.cargo/config.toml gives rustc the stack the generated UI needs.
+      - name: Test the app
+        working-directory: app
+        run: cargo test
