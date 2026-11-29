@@ -582,20 +582,20 @@ impl Hangar {
         }
     }
 
-    fn client_id(&self) -> AppResult<String> {
-        settings::load(&self.paths)
-            .github_client_id
-            .ok_or_else(|| msg("Add your GitHub OAuth App's Client ID first (Settings → GitHub)."))
+    /// The OAuth App the device-code sign-in goes through: the user's own, when the settings
+    /// have its client ID, otherwise Hangar's (`github::CLIENT_ID`).
+    fn client_id(&self) -> String {
+        settings::load(&self.paths).github_client_id.filter(|id| !id.trim().is_empty()).unwrap_or_else(|| github::CLIENT_ID.to_string())
     }
 
     pub async fn github_start_device(&self) -> AppResult<DeviceCode> {
-        let id = self.client_id()?;
+        let id = self.client_id();
         github::start_device(&self.http, &id).await
     }
 
     /// Poll every `DeviceCode::interval` seconds (longer after `SlowDown`).
     pub async fn github_poll_device(&self, device_code: &str) -> AppResult<PollResult> {
-        let id = self.client_id()?;
+        let id = self.client_id();
         github::poll_device(&self.http, self.paths.credential_service(), &id, device_code).await
     }
 
@@ -655,6 +655,18 @@ mod tests {
 
     fn hangar() -> Hangar {
         Hangar::new(test_paths(), "0.1.0", Arc::new(NoEvents))
+    }
+
+    #[test]
+    fn sign_in_goes_through_hangars_own_app_unless_the_settings_name_another() {
+        let t = tempfile::tempdir().unwrap();
+        let h = Hangar::new(Paths::new(t.path(), "io.hangar.desktop.core-test"), "0.1.0", Arc::new(NoEvents));
+        assert_eq!(h.client_id(), github::CLIENT_ID);
+        h.set_github_client_id(" Ov23liMyOwnApp ").unwrap();
+        assert_eq!(h.client_id(), "Ov23liMyOwnApp");
+        // Cleared again: back to Hangar's.
+        h.set_github_client_id("").unwrap();
+        assert_eq!(h.client_id(), github::CLIENT_ID);
     }
 
     #[test]

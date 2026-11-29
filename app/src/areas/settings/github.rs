@@ -26,16 +26,20 @@ pub(super) fn install(ctx: &Rc<Ctx>, app: &AppWindow, state: &Rc<State>) {
         let api = app.global::<SettingsApi>();
         api.set_busy(false);
         api.set_token_input("".into());
-        api.set_client_id_input(ctx.settings().github_client_id.unwrap_or_default().into());
+        let own = ctx.settings().github_client_id.unwrap_or_default();
+        api.set_own_app(!own.trim().is_empty());
+        api.set_client_id_input(own.into());
     });
 
-    // startDevice(): save the client id if it changed, ask GitHub for a code, start polling.
+    // startDevice(): save the client id if it changed (empty: Hangar's own OAuth App), ask
+    // GitHub for a code, start polling.
     let (c, st) = (Rc::downgrade(ctx), state.clone());
     api.on_start_device(move || {
         let Some(ctx) = c.upgrade() else { return };
         let Some(app) = ctx.app() else { return };
         let api = app.global::<SettingsApi>();
-        let client_id = api.get_client_id_input().to_string();
+        // With "Use my own OAuth App" closed, whatever is left in its field doesn't count.
+        let client_id = if api.get_own_app() { api.get_client_id_input().to_string() } else { String::new() };
         api.set_busy(true);
         if ctx.settings().github_client_id.unwrap_or_default() != client_id.trim() {
             match ctx.hangar().set_github_client_id(&client_id) {

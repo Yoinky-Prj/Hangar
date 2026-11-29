@@ -1,6 +1,6 @@
 // GitHubTab (SettingsDialog.tsx): checking, the signed-in account (account card, token line,
 // organizations) or the two ways to sign in (device code, personal access token).
-import { Theme, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, TextField, Card, Pill, Overlay } from "../../kit/kit.slint";
+import { Theme, Icons, Icon, Spinner, Button, ButtonKind, ButtonSize, TextField, Card, Pill, Overlay, LinkToggle } from "../../kit/kit.slint";
 import { App } from "../../shell/app.slint";
 import { AccountState } from "../../api/types.slint";
 import { SettingsApi } from "api.slint";
@@ -180,7 +180,7 @@ component AccountView {
                 }
             }
             RichHint {
-                text: "Repos you own and repos from these organizations go to **Projects** by default; everything else to **Reference**. If an organization's repos are missing, an owner of that organization may need to approve your OAuth App (or authorize your token for SSO).";
+                text: "Repos you own and repos from these organizations go to **Projects** by default; everything else to **Reference**. If an organization's repos are missing, an owner of that organization may need to approve Hangar's access (or authorize your token for SSO).";
             }
         }
     }
@@ -233,7 +233,7 @@ component SignInView {
             VerticalLayout {
                 padding-bottom: 10px;
                 RichHint {
-                    text: "You approve Hangar on github.com; no password or token is typed here. This needs a free GitHub OAuth App, made once: github.com → Settings → Developer settings → OAuth Apps → New OAuth App. Any homepage and callback URL works (for example `http://localhost`). Tick **Enable Device Flow**, then copy its Client ID here.";
+                    text: "You approve Hangar on github.com; no password or token is typed here.";
                 }
             }
             if SettingsApi.has-device: VerticalLayout {
@@ -303,27 +303,42 @@ component SignInView {
             }
             if !SettingsApi.has-device: VerticalLayout {
                 HorizontalLayout {
-                    spacing: 8px;
-                    TextField {
-                        horizontal-stretch: 1;
-                        mono: true;
-                        placeholder: "OAuth App Client ID (e.g. Ov23li…)";
-                        text <=> SettingsApi.client-id-input;
-                    }
+                    alignment: start;
                     Button {
                         kind: ButtonKind.primary;
-                        text: "Sign in";
-                        enabled: !SettingsApi.busy && SettingsApi.trim(SettingsApi.client-id-input) != "";
+                        icon: Icons.github-mark;
+                        text: "Sign in with GitHub";
+                        // With "Use my own OAuth App" open, its client ID is needed first.
+                        enabled: !SettingsApi.busy && (!SettingsApi.own-app || SettingsApi.trim(SettingsApi.client-id-input) != "");
                         clicked => {
                             SettingsApi.start-device();
                             SettingsApi.refocus-dialog += 1;
                         }
                     }
                 }
-                VerticalLayout {
+                // Not in React, where every user needed an OAuth App of their own: sign-in goes
+                // through Hangar's unless this is open and filled in.
+                HorizontalLayout {
                     padding-top: 10px;
-                    HintText {
-                        text: "Works with token expiration on or off in your OAuth App. Short-lived tokens are renewed automatically.";
+                    alignment: start;
+                    LinkToggle {
+                        text: "Use my own OAuth App";
+                        icon: SettingsApi.own-app ? Icons.chevron-down : Icons.chevron-right;
+                        clicked => {
+                            SettingsApi.own-app = !SettingsApi.own-app;
+                        }
+                    }
+                }
+                if SettingsApi.own-app: VerticalLayout {
+                    padding-top: 8px;
+                    spacing: 8px;
+                    TextField {
+                        mono: true;
+                        placeholder: "OAuth App Client ID (e.g. Ov23li…)";
+                        text <=> SettingsApi.client-id-input;
+                    }
+                    RichHint {
+                        text: "Sign-in then goes through an OAuth App of yours instead of Hangar's. Make one at github.com → Settings → Developer settings → OAuth Apps → New OAuth App; any homepage and callback URL works (for example `http://localhost`). Tick **Enable Device Flow**, then copy its Client ID here. Token expiration can be on or off: short-lived tokens are renewed automatically.";
                     }
                 }
             }

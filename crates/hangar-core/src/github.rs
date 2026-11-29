@@ -23,6 +23,11 @@ pub const SERVICE: &str = crate::paths::IDENTIFIER;
 const ACCOUNT: &str = "github-token";
 const API: &str = "https://api.github.com";
 const TOKEN_URL: &str = "https://github.com/login/oauth/access_token";
+/// Hangar's own GitHub OAuth App ("Hangar", device flow), which the device-code sign-in goes
+/// through unless the settings name another one. A client ID is public: it names the app on
+/// GitHub's approval page and can't sign anyone in by itself. The app has no client secret,
+/// and the device flow needs none.
+pub const CLIENT_ID: &str = "Ov23likpaBWy5c2GOF9N";
 /// `repo` is needed to clone private repos; `read:org` to list org memberships.
 const SCOPES: &str = "repo read:org";
 /// Renew this long before the access token actually expires.

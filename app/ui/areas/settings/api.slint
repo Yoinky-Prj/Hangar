@@ -83,6 +83,9 @@ export global SettingsApi {
     in-out property <string> device-label;
     in-out property <string> token-input;
     in-out property <string> client-id-input;
+    // "Use my own OAuth App" is open (not in React, which always asked for a client ID). It
+    // starts open when the settings have one.
+    in-out property <bool> own-app;
     // The tab mounted (useState initial values): resets the inputs and stops any polling.
     callback github-shown();
     callback start-device();

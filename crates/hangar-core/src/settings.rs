@@ -15,7 +15,8 @@ pub struct Settings {
     pub workspaces: Vec<String>,
     #[serde(default)]
     pub last_workspace: Option<String>,
-    /// Client ID of the user's own GitHub OAuth App (for device-code sign-in).
+    /// Client ID of the user's own GitHub OAuth App, when they sign in through theirs
+    /// instead of Hangar's (`github::CLIENT_ID`).
     #[serde(default)]
     pub github_client_id: Option<String>,
 }

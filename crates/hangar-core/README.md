@@ -231,7 +231,10 @@ never update themselves. Never call the updater's `install_update` from a test.
 - **GitHub**: `github_account`, `github_start_device`, `github_poll_device`
   (poll every `interval` seconds; `SlowDown` raises it), `github_sign_in_token`
   (personal access token), `github_sign_out`, `github_search`,
-  `github_branches`, `github_list_repos`.
+  `github_branches`, `github_list_repos`. The device-code sign-in goes through
+  Hangar's own OAuth App (`github::CLIENT_ID`; it has no client secret, and the
+  device flow needs none) unless the settings have the client ID of the user's
+  own (`set_github_client_id`; empty goes back to Hangar's).
 - **Other apps**: `open_in_explorer`, `open_in_vscode`, `open_in_terminal`,
   `open_url` (https only, default browser).
 
