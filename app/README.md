@@ -100,7 +100,7 @@ the shared notes has every number):
 app/
   Cargo.toml, build.rs      the app (package hangar; the workspace root), the exe icon
   vendor/                   Slint's software renderer with Chrome's text gamma (HANGAR-PATCH.md)
-  .cargo/config.toml        RUST_MIN_STACK for rustc (Slint's generated code is deep)
+  .cargo/config.toml        RUST_MIN_STACK for rustc (Slint's generated code is deep); the C runtime linked into the exe
   assets/                   app icons (app-icon.svg is the source), hangar.rc
   tools/gen-icons.tsx       generates ui/icons/** and ui/kit/icons.slint from lucide-react
                             (tools/ is its own small bun package: package.json, bun.lock)

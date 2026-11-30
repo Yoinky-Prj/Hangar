@@ -44,7 +44,8 @@ cd ..\crates\hangar-core; cargo test   # the backend's tests
 ```
 
 - Build the app from `app/`: `app/.cargo/config.toml` sets the stack rustc needs for the
-  generated UI code, and Cargo reads it from where the build starts.
+  generated UI code and links the C runtime into the exe (so it needs no
+  `vcruntime140.dll` on the PC), and Cargo reads it from where the build starts.
 - A debug build has its own identity (`io.hangar.desktop.slint-dev`). **A release build is
   Hangar itself**: the installed copy's settings, GitHub sign-in and single-instance lock. Set
   `$env:HANGAR_IDENTIFIER = "io.hangar.desktop.test"` before running one.

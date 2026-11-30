@@ -2,3 +2,10 @@
 # (STATUS_STACK_BUFFER_OVERRUN). Give its threads 64 MB.
 [env]
 RUST_MIN_STACK = "67108864"
+
+# The C runtime is linked into hangar.exe instead of being looked for on the PC
+# (vcruntime140.dll, which comes with the Visual C++ runtime and not with Windows or with
+# Hangar): the exe starts on a PC that never had it installed, and the standalone exe stays
+# one file. The C code that is built in (libgit2) follows this setting by itself.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static"]
